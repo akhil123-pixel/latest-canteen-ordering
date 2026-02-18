@@ -1,0 +1,16 @@
+const express = require('express');
+const router = express.Router();
+const adminController = require('../controllers/admin.controller');
+const auth = require('../middleware/auth.middleware');
+const { requireRole } = require('../middleware/role.middleware');
+
+// admin statistics (existing)
+router.get('/stats', auth, requireRole('ADMIN'), adminController.getStats);
+
+// Menu management (ADMIN only)
+router.post('/menu', auth, requireRole('ADMIN'), adminController.createMenuItem);
+router.patch('/menu/:id', auth, requireRole('ADMIN'), adminController.updateMenuItem);
+router.delete('/menu/:id', auth, requireRole('ADMIN'), adminController.deleteMenuItem);
+router.patch('/menu/:id/availability', auth, requireRole('ADMIN'), adminController.toggleAvailability);
+
+module.exports = router;

@@ -1,0 +1,24 @@
+const mongoose = require('mongoose');
+
+// snapshot of an item at the time of order (denormalized)
+const OrderItemSnapshotSchema = new mongoose.Schema({
+  itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'MenuItem' },
+  name: { type: String, required: true },
+  price: { type: Number, required: true },
+  quantity: { type: Number, required: true, min: 1 },
+  subtotal: { type: Number, required: true }
+}, { _id: false });
+
+const OrderSchema = new mongoose.Schema({
+  studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  items: { type: [OrderItemSnapshotSchema], required: true, validate: v => Array.isArray(v) && v.length > 0 },
+  status: { type: String, enum: ['pending','preparing','ready','completed','cancelled'], default: 'pending' },
+  tokenNumber: { type: Number, required: true },
+  notification: {
+    whatsappSent: { type: Boolean, default: false }
+  },
+  total: { type: Number, required: true }
+}, { timestamps: true });
+
+module.exports = mongoose.model('Order', OrderSchema);
+

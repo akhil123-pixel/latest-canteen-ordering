@@ -1,0 +1,3 @@
+/* global styles */
+html,body,#root { height: 100%; }
+body { margin: 0; font-family: Inter, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
