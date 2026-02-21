@@ -34,7 +34,7 @@ exports.createOrder = async (req, res) => {
       qtyMap.set(id, (qtyMap.get(id) || 0) + qty);
     }
 
-const menuIds = Array.from(qtyMap.keys()).map(id => new mongoose.Types.ObjectId(id));
+    const menuIds = Array.from(qtyMap.keys()).map(id => new mongoose.Types.ObjectId(id));
 
     const menuDocs = await MenuItem.find({ _id: { $in: menuIds } }).lean();
     if (menuDocs.length !== menuIds.length) return error(res, 'One or more menu items not found', 404);
@@ -46,7 +46,14 @@ const menuIds = Array.from(qtyMap.keys()).map(id => new mongoose.Types.ObjectId(
       if (!doc.isAvailable) return error(res, `Menu item '${doc.name}' is not available`, 400);
       const qty = qtyMap.get(String(doc._id)) || qtyMap.get(doc._id.toString());
       const subtotal = Number((doc.price * qty).toFixed(2));
-      snapshots.push({ itemId: doc._id, name: doc.name, price: doc.price, quantity: qty, subtotal });
+      snapshots.push({
+        itemId: doc._id,
+        name: doc.name,
+        price: doc.price,
+        quantity: qty,
+        subtotal,
+        prepTime: doc.estimatedPrepTime || 10
+      });
       total += subtotal;
     }
 
@@ -55,14 +62,26 @@ const menuIds = Array.from(qtyMap.keys()).map(id => new mongoose.Types.ObjectId(
     // get next token atomically
     const { tokenNumber } = await getNextToken();
 
-const order = new Order({
-  studentId: userId,
-  items: snapshots,
-  status: "pending",
-  tokenNumber,
-  notification: { whatsappSent: false },
-  total: total
-});
+    // computation of estimated wait time for the KITCHEN
+    // sum of prep times for all active orders (pending, preparing)
+    const activeOrders = await Order.find({ status: { $in: ['pending', 'preparing'] } }).lean();
+    let currentLoadMinutes = 0;
+    activeOrders.forEach(o => {
+      (o.items || []).forEach(it => {
+        currentLoadMinutes += (it.prepTime || 10); // fallback to 10 if missing
+      });
+    });
+
+    const order = new Order({
+      studentId: userId,
+      items: snapshots,
+      status: "pending",
+      tokenNumber,
+      scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
+      estimatedWaitTime: currentLoadMinutes,
+      notification: { whatsappSent: false },
+      total: total
+    });
 
 
     await order.save();
@@ -205,14 +224,14 @@ exports.getActiveOrders = async (req, res) => {
     const dbStatuses = ['pending', 'preparing', 'ready'];
 
     const orders = await Order.find({ status: { $in: dbStatuses } })
-      .populate('studentId', 'name rollNo')
+      .populate('studentId', 'name rollNo phone') // Added phone just in case
       .sort({ createdAt: 1 })
       .lean();
 
     const safeOrders = orders.map(o => ({
       id: o._id,
       tokenNumber: o.tokenNumber,
-      student: o.studentId ? { id: o.studentId._id, name: o.studentId.name, rollNo: o.studentId.rollNo } : null,
+      student: o.studentId ? { id: o.studentId._id, name: o.studentId.name, rollNo: o.studentId.rollNo, phone: o.studentId.phone } : null,
       items: o.items,
       status: o.status,
       total: o.total,
@@ -244,8 +263,11 @@ exports.updateOrderStatus = async (req, res) => {
     const { status } = req.body || {};
     if (!status) return error(res, 'status is required', 400);
 
+    const userId = req.user.id;
+    const userRole = req.user.role;
+
     const norm = String(status).trim().toUpperCase();
-    const allowedIncoming = ['PLACED','PREPARING','READY','COLLECTED','CANCELLED'];
+    const allowedIncoming = ['PLACED', 'PREPARING', 'READY', 'COLLECTED', 'CANCELLED'];
     if (!allowedIncoming.includes(norm)) return error(res, 'Invalid status', 400);
 
     const STATUS_MAP = {
@@ -261,11 +283,21 @@ exports.updateOrderStatus = async (req, res) => {
     const order = await Order.findById(id);
     if (!order) return error(res, 'Order not found', 404);
 
+    // Security: If Student, must be THEIR order
+    if (userRole === 'STUDENT' && String(order.studentId) !== String(userId)) {
+      return error(res, 'You can only update your own orders', 403);
+    }
+
+    // Security: If Student, can ONLY mark as COLLECTED (completed)
+    if (userRole === 'STUDENT' && newDbStatus !== 'completed') {
+      return error(res, 'You can only mark orders as collected', 403);
+    }
+
     const current = order.status;
     if (current === newDbStatus) return success(res, { order }, 200);
 
     const TRANSITIONS = {
-      pending: ['preparing','cancelled'],
+      pending: ['preparing', 'cancelled'],
       preparing: ['ready'],
       ready: ['completed'],
       completed: [],
@@ -289,7 +321,9 @@ exports.updateOrderStatus = async (req, res) => {
 
     await order.save();
 
-    // if READY, attempt WhatsApp notify (do NOT revert status on failure)
+    /* 
+    // WhatsApp notifications disabled due to billing concerns.
+    // Transitioning to free Browser Notifications.
     if (newDbStatus === 'ready') {
       try {
         const student = await User.findById(order.studentId).lean();
@@ -310,7 +344,6 @@ exports.updateOrderStatus = async (req, res) => {
             order.notification.whatsappMessageId = messageId;
             await order.save();
           } catch (whErr) {
-            // keep status READY, record error
             order.notification.whatsappSent = false;
             order.notification.whatsappError = whErr && whErr.message ? whErr.message : String(whErr);
             await order.save();
@@ -318,13 +351,13 @@ exports.updateOrderStatus = async (req, res) => {
         }
       } catch (err) {
         console.error('post-ready notification error', err);
-        // best-effort: record error on order
         order.notification = order.notification || {};
         order.notification.whatsappSent = false;
         order.notification.whatsappError = err.message || String(err);
         await order.save();
       }
     }
+    */
 
     // return safe order info
     const out = {
@@ -343,5 +376,102 @@ exports.updateOrderStatus = async (req, res) => {
   } catch (err) {
     console.error('updateOrderStatus error', err);
     return error(res, 'Failed to update order status', 500);
+  }
+};
+/**
+ * GET /api/orders/stats
+ * Returns analytics for the dashboard
+ */
+exports.getStats = async (req, res) => {
+  try {
+    const orders = await Order.find({ status: 'completed' }).lean();
+
+    // 1. Revenue Data (Daily for last 7 days)
+    const last7Days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      last7Days.push(d.toISOString().split('T')[0]);
+    }
+
+    const revenueMap = {};
+    last7Days.forEach(day => revenueMap[day] = 0);
+
+    orders.forEach(o => {
+      const day = new Date(o.createdAt).toISOString().split('T')[0];
+      if (revenueMap[day] !== undefined) {
+        revenueMap[day] += (o.total || 0);
+      }
+    });
+
+    const revenueData = last7Days.map(day => ({
+      name: day.split('-').slice(1).join('/'), // format as MM/DD
+      revenue: Number(revenueMap[day].toFixed(2))
+    }));
+
+    // 2. Peak Hours (Order count per hour)
+    const hourMap = {};
+    for (let i = 0; i < 24; i++) hourMap[i] = 0;
+
+    orders.forEach(o => {
+      const hour = new Date(o.createdAt).getHours();
+      hourMap[hour]++;
+    });
+
+    const peakHours = Object.keys(hourMap).map(h => ({
+      hour: `${h}:00`,
+      orders: hourMap[h]
+    }));
+
+    // 3. Top Dishes
+    const dishMap = {};
+    orders.forEach(o => {
+      (o.items || []).forEach(it => {
+        if (!dishMap[it.name]) dishMap[it.name] = 0;
+        dishMap[it.name] += (it.quantity || 0);
+      });
+    });
+
+    const topDishes = Object.keys(dishMap)
+      .map(name => ({ name, quantity: dishMap[name] }))
+      .sort((a, b) => b.quantity - a.quantity)
+      .slice(0, 5);
+
+    // 4. Summary Stats
+    const totalRevenue = orders.reduce((sum, o) => sum + (o.total || 0), 0);
+    const activeCount = await Order.countDocuments({ status: { $in: ['pending', 'preparing', 'ready'] } });
+
+    return success(res, {
+      revenueData,
+      peakHours,
+      topDishes,
+      summary: {
+        totalRevenue: Number(totalRevenue.toFixed(2)),
+        activeOrders: activeCount,
+        completedOrders: orders.length
+      }
+    }, 200);
+  } catch (err) {
+    console.error('getStats error', err);
+    return error(res, 'Failed to fetch statistics', 500);
+  }
+};
+/**
+ * GET /api/orders/load
+ * Returns current estimated wait time in minutes
+ */
+exports.getKitchenLoad = async (req, res) => {
+  try {
+    const activeOrders = await Order.find({ status: { $in: ['pending', 'preparing'] } }).lean();
+    let totalWait = 0;
+    activeOrders.forEach(o => {
+      (o.items || []).forEach(it => {
+        totalWait += (it.prepTime || 10);
+      });
+    });
+    return success(res, { estimatedWaitMinutes: totalWait }, 200);
+  } catch (err) {
+    console.error('getKitchenLoad error', err);
+    return error(res, 'Failed to fetch kitchen load', 500);
   }
 };

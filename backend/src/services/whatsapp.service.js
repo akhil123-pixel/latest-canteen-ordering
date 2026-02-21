@@ -44,9 +44,9 @@ async function sendOrderReadyWhatsApp({ toPhone, tokenLabel, itemsText }) {
   const client = _getClient();
 
   const from = `whatsapp:${TWILIO_WHATSAPP_FROM}`;
-  const to = `whatsapp:${toPhone}`;
+  const to = `whatsapp:+91${toPhone}`;
 
-  const bodyLines = [`Your order ${tokenLabel} is ready.`];
+  const bodyLines = [`Your order ${tokenLabel} is prepared and ready for collection.`];
   if (itemsText) bodyLines.push('', 'Items:', itemsText);
   const body = bodyLines.join('\n');
 

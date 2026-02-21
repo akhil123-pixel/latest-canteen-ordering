@@ -18,8 +18,14 @@ function validateMenuInput(payload, isPartial = false) {
   if (payload.imageUrl !== undefined && payload.imageUrl !== null) {
     if (typeof payload.imageUrl !== 'string') errors.push('imageUrl must be a string');
   }
-  if (payload.isAvailable !== undefined && typeof payload.isAvailable !== 'boolean') {
-    errors.push('isAvailable must be a boolean');
+  if (payload.description !== undefined && typeof payload.description !== 'string') {
+    errors.push('description must be a string');
+  }
+  if (payload.isAvailable !== undefined) {
+    // FormData sends 'true'/'false' as strings
+    if (typeof payload.isAvailable !== 'boolean' && payload.isAvailable !== 'true' && payload.isAvailable !== 'false') {
+      errors.push('isAvailable must be a boolean or boolean string');
+    }
   }
   return errors;
 }
@@ -35,8 +41,9 @@ exports.createMenuItem = async (req, res) => {
       name: String(payload.name).trim(),
       price: Number(payload.price),
       category: String(payload.category).trim(),
-      isAvailable: payload.isAvailable !== undefined ? !!payload.isAvailable : true,
-      imageUrl: payload.imageUrl || null
+      description: payload.description || '',
+      isAvailable: payload.isAvailable !== undefined ? (String(payload.isAvailable) === 'true') : true,
+      imageUrl: req.file ? `/uploads/${req.file.filename}` : (payload.imageUrl || null)
     });
 
     await item.save();
@@ -61,8 +68,13 @@ exports.updateMenuItem = async (req, res) => {
     if (payload.name !== undefined) update.name = String(payload.name).trim();
     if (payload.price !== undefined) update.price = Number(payload.price);
     if (payload.category !== undefined) update.category = String(payload.category).trim();
-    if (payload.isAvailable !== undefined) update.isAvailable = !!payload.isAvailable;
-    if (payload.imageUrl !== undefined) update.imageUrl = payload.imageUrl || null;
+    if (payload.description !== undefined) update.description = String(payload.description).trim();
+    if (payload.isAvailable !== undefined) update.isAvailable = (String(payload.isAvailable) === 'true');
+    if (req.file) {
+      update.imageUrl = `/uploads/${req.file.filename}`;
+    } else if (payload.imageUrl !== undefined) {
+      update.imageUrl = payload.imageUrl || null;
+    }
 
     const item = await MenuItem.findByIdAndUpdate(id, update, { new: true }).lean();
     if (!item) return error(res, 'Menu item not found', 404);

@@ -9,7 +9,7 @@ const { success, error } = require('../utils/response');
  */
 exports.getMenu = async (req, res) => {
   try {
-    const items = await MenuItem.find({ isAvailable: true }).sort({ category: 1, name: 1 }).lean();
+    const items = await MenuItem.find({}).sort({ category: 1, name: 1 }).lean();
     return success(res, { items }, 200);
   } catch (err) {
     console.error('getMenu error', err);
@@ -17,6 +17,40 @@ exports.getMenu = async (req, res) => {
   }
 };
 
-// remaining admin endpoints (left as stubs)
-exports.addItem = async (req, res) => res.status(501).json({ message: 'addItem not implemented' });
-exports.updateItem = async (req, res) => res.status(501).json({ message: 'updateItem not implemented' });
+// admin endpoints
+exports.addItem = async (req, res) => {
+  try {
+    const { name, description, price, category, image } = req.body || {};
+    if (!name || !price || !category) return error(res, 'Name, price, and category are required', 400);
+
+    const newItem = new MenuItem({
+      name,
+      description,
+      price: Number(price),
+      category,
+      image: image || '/placeholder-food.jpg',
+      isAvailable: true
+    });
+
+    await newItem.save();
+    return success(res, { item: newItem }, 201);
+  } catch (err) {
+    console.error('addItem error', err);
+    return error(res, 'Failed to add item', 500);
+  }
+};
+
+exports.updateItem = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const body = req.body || {};
+
+    const updated = await MenuItem.findByIdAndUpdate(id, body, { new: true });
+    if (!updated) return error(res, 'Item not found', 404);
+
+    return success(res, { item: updated }, 200);
+  } catch (err) {
+    console.error('updateItem error', err);
+    return error(res, 'Failed to update item', 500);
+  }
+};

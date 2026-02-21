@@ -14,8 +14,10 @@ const MenuItemSchema = new mongoose.Schema({
   name: { type: String, required: true, index: true, trim: true },
   price: { type: Number, required: true, min: 0 },
   category: { type: String, required: true, index: true, trim: true },
+  description: { type: String, trim: true },
   isAvailable: { type: Boolean, default: true, index: true },
-  imageUrl: { type: String, default: null, trim: true }
+  imageUrl: { type: String, default: null, trim: true },
+  estimatedPrepTime: { type: Number, default: 10 } // Estimated prep time in minutes
 }, { timestamps: true });
 
 // compound index for fast lookups by category + availability

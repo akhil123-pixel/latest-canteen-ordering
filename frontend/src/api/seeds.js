@@ -1,0 +1,47 @@
+export const SEED_MENU_ITEMS = [
+  {
+    id: 1,
+    name: "Classic Wagyu Burger",
+    description: "Premium wagyu beef patty, aged cheddar, caramelized onions, and truffle aioli on a toasted brioche bun.",
+    price: 12.99,
+    category: "Main Course",
+    image: "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?q=80&w=2000&auto=format&fit=crop",
+    rating: 4.8,
+  },
+  {
+    id: 2,
+    name: "Artisanal Margherita Pizza",
+    description: "Fresh buffalo mozzarella, san marzano tomatoes, fresh basil, and extra virgin olive oil.",
+    price: 14.50,
+    category: "Main Course",
+    image: "https://images.unsplash.com/photo-1604382354936-07c5d9983bd3?q=80&w=2000&auto=format&fit=crop",
+    rating: 4.9,
+  },
+  {
+    id: 3,
+    name: "Truffle Parmesan Fries",
+    description: "Hand-cut potato fries tossed in truffle oil, fresh herbs, and aged parmesan cheese.",
+    price: 6.99,
+    category: "Sides",
+    image: "https://images.unsplash.com/photo-1630384060421-cb20d0e0649d?q=80&w=2000&auto=format&fit=crop",
+    rating: 4.7,
+  },
+  {
+    id: 4,
+    name: "Iced Caramel Macchiato",
+    description: "Rich espresso combined with milk and vanilla syrup, topped with a caramel drizzle.",
+    price: 5.50,
+    category: "Beverages",
+    image: "https://images.unsplash.com/photo-1485808191679-5f8651c19c5b?q=80&w=2000&auto=format&fit=crop",
+    rating: 4.6,
+  },
+  {
+    id: 5,
+    name: "Crispy Korean Chicken",
+    description: "Double-fried chicken wings glazed in a spicy-sweet gochujang sauce with sesame seeds.",
+    price: 11.00,
+    category: "Appetizers",
+    image: "https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?q=80&w=2000&auto=format&fit=crop",
+    rating: 4.9,
+  }
+];

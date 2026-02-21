@@ -8,7 +8,6 @@ function _safeUser(u) {
     id: u._id,
     name: u.name,
     rollNo: u.rollNo,
-    phone: u.phone,
     role: u.role,
     isActive: u.isActive,
     createdAt: u.createdAt
@@ -17,20 +16,16 @@ function _safeUser(u) {
 
 exports.register = async (req, res) => {
   try {
-    const { name, rollNo, phone, password } = req.body || {};
-    if (!name || !rollNo || !phone || !password) return error(res, 'Missing required fields', 400);
-
-    // simple E.164 check (model also validates)
-    if (!/^\+[1-9]\d{1,14}$/.test(phone)) return error(res, 'phone must be in E.164 format', 400);
+    const { name, rollNo, password, role } = req.body || {};
+    if (!name || !rollNo || !password) return error(res, 'Missing required fields', 400);
 
     // prevent obvious duplicates early
-    const exists = await User.findOne({ $or: [{ rollNo }, { phone }] }).lean();
+    const exists = await User.findOne({ rollNo }).lean();
     if (exists) {
-      if (exists.rollNo === rollNo) return error(res, 'rollNo already in use', 409);
-      return error(res, 'phone already in use', 409);
+      return error(res, 'rollNo already in use', 409);
     }
 
-    const user = new User({ name, rollNo, phone });
+    const user = new User({ name, rollNo, role });
     await user.setPassword(password);
     await user.save();
 

@@ -1,8 +1,14 @@
 // Centralized error middleware — returns consistent JSON: { success:false, message, details? }
 module.exports = (err, req, res, next) => {
   // normalize
-  const status = err.status || err.statusCode || 500;
-  const message = err.message || 'Internal Server Error';
+  let status = err.status || err.statusCode || 500;
+  let message = err.message || 'Internal Server Error';
+
+  // Specific handling for Multer errors
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    status = 400;
+    message = 'File too large. Maximum limit is 10MB.';
+  }
 
   // include details when available (prefer structured details, otherwise include stack in dev)
   const details = err.details || (process.env.NODE_ENV === 'development' ? err.stack : undefined);

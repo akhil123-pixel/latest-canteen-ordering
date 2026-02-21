@@ -9,13 +9,20 @@ async function start() {
     await connectDB();
 
     const server = http.createServer(app);
-    server.listen(port, () => console.log(`Server listening on port ${port}`));
+    server.listen(port, '0.0.0.0', () => console.log(`Server listening on 0.0.0.0:${port}`));
 
     // graceful shutdown
     const shutdown = async (signal) => {
       console.log(`Received ${signal}, shutting down...`);
-      server.close(() => {
+      server.close(async () => {
         console.log('HTTP server closed');
+        try {
+          const mongoose = require('mongoose');
+          await mongoose.connection.close();
+          console.log('Database connection closed');
+        } catch (dbErr) {
+          console.error('Error during database logout:', dbErr);
+        }
         process.exit(0);
       });
     };
