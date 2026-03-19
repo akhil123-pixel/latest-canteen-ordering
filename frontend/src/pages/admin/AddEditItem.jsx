@@ -6,6 +6,7 @@ export default function AddEditItem() {
   const { id } = useParams();
   const navigate = useNavigate();
   const isEdit = !!id;
+  const user = JSON.parse(localStorage.getItem('user') || '{}');
 
   const [formData, setFormData] = useState({
     name: '',
@@ -61,7 +62,7 @@ export default function AddEditItem() {
     const data = new FormData();
     data.append('name', formData.name);
     data.append('price', formData.price);
-    data.append('category', formData.category);
+    data.append('category', user.adminCategory || formData.category);
     data.append('description', formData.description);
     data.append('isAvailable', formData.isAvailable);
     if (formData.image) {
@@ -140,9 +141,10 @@ export default function AddEditItem() {
           <input
             type="text"
             required
+            disabled={!!user.adminCategory}
             className="glass"
-            style={{ width: '100%', padding: '12px', borderRadius: '12px', color: 'white', border: '1px solid var(--glass-border)' }}
-            value={formData.category}
+            style={{ width: '100%', padding: '12px', borderRadius: '12px', color: !!user.adminCategory ? 'var(--text-muted)' : 'white', border: '1px solid var(--glass-border)', opacity: !!user.adminCategory ? 0.7 : 1 }}
+            value={user.adminCategory || formData.category}
             onChange={e => setFormData({ ...formData, category: e.target.value })}
             placeholder="e.g. Main Course, Appetizers, Drinks"
           />

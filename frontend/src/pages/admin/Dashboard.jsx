@@ -30,7 +30,8 @@ export default function Dashboard() {
         <div>
             <div style={{ marginBottom: '40px' }}>
                 <h1 className="display-font" style={{ fontSize: '2.5rem', marginBottom: '16px' }}>
-                    Sales <span style={{ color: 'var(--accent-primary)' }}>Analytics</span>
+                    {JSON.parse(localStorage.getItem('user') || '{}').adminCategory ? `admin_${JSON.parse(localStorage.getItem('user') || '{}').adminCategory.toLowerCase()} ` : 'Sales '} 
+                    <span style={{ color: 'var(--accent-primary)' }}>Analytics</span>
                 </h1>
                 <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem' }}>
                     Real-time performance metrics and revenue insights for CanteeniQ.
@@ -58,7 +59,7 @@ export default function Dashboard() {
                 <div className="glass-card" style={{ padding: '32px' }}>
                     <h3 className="display-font" style={{ fontSize: '1.4rem', marginBottom: '24px' }}>Daily Revenue (Last 7 Days)</h3>
                     <div style={{ width: '100%', height: 350 }}>
-                        <ResponsiveContainer>
+                        <ResponsiveContainer width="100%" height="100%">
                             <AreaChart data={stats.revenueData}>
                                 <defs>
                                     <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
@@ -82,7 +83,7 @@ export default function Dashboard() {
                 <div className="glass-card" style={{ padding: '32px' }}>
                     <h3 className="display-font" style={{ fontSize: '1.4rem', marginBottom: '24px' }}>Peak Order Hours</h3>
                     <div style={{ width: '100%', height: 350 }}>
-                        <ResponsiveContainer>
+                        <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={stats.peakHours}>
                                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
                                 <XAxis dataKey="hour" stroke="#6b6b6b" fontSize={10} tickLine={false} axisLine={false} />
@@ -101,7 +102,7 @@ export default function Dashboard() {
                 <div className="glass-card" style={{ padding: '32px' }}>
                     <h3 className="display-font" style={{ fontSize: '1.4rem', marginBottom: '24px' }}>Most Popular Dishes</h3>
                     <div style={{ width: '100%', height: 350, display: 'flex', alignItems: 'center' }}>
-                        <ResponsiveContainer>
+                        <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
                                 <Pie
                                     data={stats.topDishes}

@@ -1,13 +1,18 @@
 const jwt = require('jsonwebtoken');
 const { jwtSecret } = require('../config/env');
 
-module.exports = (req, res, next) => {
+module.exports = async (req, res, next) => {
+  let token;
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'Authorization header missing or malformed' });
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.split(' ')[1];
+  } else if (req.query.token) {
+    token = req.query.token;
   }
 
-  const token = authHeader.split(' ')[1];
+  if (!token) {
+    return res.status(401).json({ message: 'Authorization header missing or malformed' });
+  }
   try {
     const payload = jwt.verify(token, jwtSecret);
 
@@ -19,7 +24,15 @@ module.exports = (req, res, next) => {
       return res.status(401).json({ message: 'Invalid token payload' });
     }
 
-    req.user = { id, role };
+    req.user = { id, role, adminCategory: payload.adminCategory };
+    
+    // dynamically resolve legacy tokens that lack the adminCategory
+    if (role === 'ADMIN' && !payload.adminCategory) {
+      const User = require('../models/User.model');
+      const u = await User.findById(id).lean();
+      if (u) req.user.adminCategory = u.adminCategory;
+    }
+
     return next();
   } catch (err) {
     return res.status(401).json({ message: 'Invalid or expired token' });

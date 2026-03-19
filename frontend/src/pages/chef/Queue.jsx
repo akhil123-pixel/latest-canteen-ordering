@@ -9,8 +9,25 @@ export default function Queue() {
 
   useEffect(() => {
     fetchOrders();
-    const interval = setInterval(fetchOrders, 10000); // Poll every 10s
-    return () => clearInterval(interval);
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    const adminIdentity = user ? (user.adminCategory ? `admin_${user.adminCategory.toLowerCase()}` : user.name) : 'Admin';
+    const token = user ? user.token : '';
+    const sse = new EventSource(`/api/admin/stream?token=${token}`);
+    
+    sse.onmessage = (event) => {
+      try {
+        const newOrder = JSON.parse(event.data);
+        setOrders(prev => {
+          const exists = prev.find(o => (o._id || o.id) === (newOrder._id || newOrder.id));
+          if (exists) return prev;
+          return [newOrder, ...prev];
+        });
+      } catch (err) { }
+    };
+
+    return () => {
+      sse.close();
+    };
   }, []);
 
   const fetchOrders = async () => {
@@ -52,7 +69,7 @@ export default function Queue() {
       <div style={{ marginBottom: '40px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '16px' }}>
           <h1 className="display-font" style={{ fontSize: '2.5rem' }}>
-            Live <span style={{ color: 'var(--accent-secondary)' }}>Order Queue</span>
+            Live <span style={{ color: 'var(--accent-secondary)' }}>{typeof adminIdentity !== 'undefined' ? adminIdentity : 'Order'} Queue</span>
           </h1>
           <button onClick={fetchOrders} className="glass" style={{ padding: '8px 16px', borderRadius: '10px', fontSize: '0.8rem', cursor: 'pointer' }}>
             🔄 Refresh

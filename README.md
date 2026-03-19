@@ -1,78 +1,72 @@
-# Canteen Ordering System 🍽️
+# CanteeniQ Ordering App (Multi-Admin Architecture)
 
-A modern, full-stack canteen ordering application built with React, Node.js, Express, and MongoDB.
+CanteeniQ is a full-stack MERN application that allows students to browse a unified digital menu and place multi-category food orders seamlessly.
+
+This `multiadmin` branch introduces a sophisticated, multi-tenant kitchen pipeline utilizing **RabbitMQ** to automatically dissect unified student orders and distribute them in real-time to independent, isolated Admin fulfillment queues (Fastfood, Snacks, and Drinks)!
 
 ## Features
-- **Student Dashboard**: Browse menu, place orders, and track real-time status.
-- **Admin Panel**: Manage menu items, availability, and view sales analytics.
-- **Chef Queue**: Manage live orders and update status to "Ready".
-- **Token System**: Unique tokens for every order for easy collection.
-- **Browser Notifications**: Zero-cost, real-time alerts when food is ready.
-- **Production-Ready**: Rate limiting, security headers, and graceful shutdowns.
-
----
-
-## Project Structure
-- **/frontend**: React application (Vite).
-- **/backend**: Node.js & Express API with MongoDB.
-
----
+- **Student Dashboard**: Live Cart context, category-filtered menu, and dynamic order progress UI tracking live `PLACED -> READY` stages.
+- **Admin Isolation**: 3 isolated admin identities. A FastFood admin cannot view, edit, or see Sales Analytics for the Snack admin.
+- **Event-Driven Messaging**: Core integration with scalable `amqplib` (RabbitMQ) handling order decoupling, routing message packets synchronously to designated Admin Queues.
+- **Live React Pushes**: Server-Sent Events (SSE) broadcast JSON updates directly to browser instances omitting heavy polling logic.
 
 ## Setup Instructions
 
 ### 1. Prerequisites
-- [Node.js](https://nodejs.org/) (v16+)
-- [MongoDB](https://www.mongodb.com/try/download/community) (Running locally or via Atlas)
+- **Node.js** (v16+ recommended)
+- **MongoDB** Instance
+- **RabbitMQ Server** (Required for routing functionality)
 
-### 2. Backend Setup
-1. Navigate to the backend folder:
-   ```bash
-   cd backend
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Create a `.env` file in the `backend` folder and add:
-   ```env
-   PORT=5000
-   MONGO_URI=mongodb://localhost:27017/canteen-ordering
-   JWT_SECRET=your_secure_random_secret_here
-   ```
-4. Start the backend:
-   ```bash
-   npm run dev
-   ```
+To easily run RabbitMQ locally via Docker:
+```bash
+docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3-management
+```
 
-### 3. Frontend Setup
-1. Navigate to the frontend folder:
-   ```bash
-   cd frontend
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Start the frontend:
-   ```bash
-   npm run dev
-   ```
+### 2. Installation
+Install top-level dependencies, then install frontend and backend dependencies respectively.
 
----
+```bash
+# In the root, backend, and frontend directories
+cd backend
+npm install
+cd ../frontend
+npm install
+```
 
-## Running the Application
-Once both servers are running:
-- **Frontend**: http://localhost:5173
-- **Backend API**: http://localhost:5000
-- **Health Check**: http://localhost:5000/health
+### 3. Environment Configuration
+You must create `.env` files in both the `backend/` and `frontend/` folders. (These are intentionally excluded from git history).
 
----
+**backend/.env**
+```env
+PORT=5000
+MONGODB_URI=your_mongodb_connection_string
+JWT_SECRET=your_jwt_secret_key
+RABBITMQ_URI=amqp://localhost:5672
+```
 
-## Roles & Access
-- **Students**: Can Register/Login and place orders.
-- **Admin/Chef**: Initial users should be seeded or added directly to the database.
+**frontend/.env**
+```env
+VITE_API_URL=http://localhost:5000/api
+```
 
----
+### 4. Database Seeding
+To populate the database with identical isolated Admins (Fastfood, Juice, Snacks) and default Menu Items:
+```bash
+cd backend
+npm run seed
+```
 
-## License
-MIT
+### 5. Running the Application
+Start both endpoints to utilize the application stack.
+```bash
+# Backend Server
+cd backend
+npm run dev
+
+# Frontend React Sandbox
+cd frontend
+npm run dev
+```
+
+Visit the application at `http://localhost:5173`.
+- Example Admin Panel Logins: `ADMIN_FASTFOOD`, `ADMIN_JUICE`, `ADMIN_SNACKS`. All use the password `password123`.

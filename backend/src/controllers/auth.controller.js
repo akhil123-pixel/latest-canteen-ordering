@@ -9,6 +9,7 @@ function _safeUser(u) {
     name: u.name,
     rollNo: u.rollNo,
     role: u.role,
+    adminCategory: u.adminCategory,
     isActive: u.isActive,
     createdAt: u.createdAt
   };
@@ -29,7 +30,7 @@ exports.register = async (req, res) => {
     await user.setPassword(password);
     await user.save();
 
-    const token = jwt.sign({ id: user._id, role: user.role }, jwtSecret, { expiresIn: '7d' });
+    const token = jwt.sign({ id: user._id, role: user.role, adminCategory: user.adminCategory }, jwtSecret, { expiresIn: '7d' });
 
     return success(res, { token, user: _safeUser(user) }, 201);
   } catch (err) {
@@ -56,7 +57,7 @@ exports.login = async (req, res) => {
 
     if (!user.isActive) return error(res, 'Account disabled', 403);
 
-    const token = jwt.sign({ id: user._id, role: user.role }, jwtSecret, { expiresIn: '7d' });
+    const token = jwt.sign({ id: user._id, role: user.role, adminCategory: user.adminCategory }, jwtSecret, { expiresIn: '7d' });
     return success(res, { token, user: _safeUser(user) }, 200);
   } catch (err) {
     console.error(err);

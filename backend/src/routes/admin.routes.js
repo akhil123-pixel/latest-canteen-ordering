@@ -8,6 +8,9 @@ const upload = require('../middleware/upload.middleware');
 // admin statistics (existing)
 router.get('/stats', auth, requireRole('ADMIN'), adminController.getStats);
 
+// SSE route for RabbitMQ queue updates
+router.get('/stream', auth, requireRole('ADMIN'), adminController.streamOrders);
+
 // Menu management (ADMIN only)
 router.post('/menu', auth, requireRole('ADMIN'), upload.single('image'), adminController.createMenuItem);
 router.patch('/menu/:id', auth, requireRole('ADMIN'), upload.single('image'), adminController.updateMenuItem);

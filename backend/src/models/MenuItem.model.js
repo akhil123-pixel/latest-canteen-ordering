@@ -13,7 +13,7 @@ const mongoose = require('mongoose');
 const MenuItemSchema = new mongoose.Schema({
   name: { type: String, required: true, index: true, trim: true },
   price: { type: Number, required: true, min: 0 },
-  category: { type: String, required: true, index: true, trim: true },
+  category: { type: String, enum: ['Fastfood', 'Drinks', 'Snacks'], required: true, index: true, trim: true },
   description: { type: String, trim: true },
   isAvailable: { type: Boolean, default: true, index: true },
   imageUrl: { type: String, default: null, trim: true },

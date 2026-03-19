@@ -7,6 +7,8 @@ async function start() {
   try {
     // connect to DB first
     await connectDB();
+    const rabbitMQService = require('./utils/rabbitmq');
+    await rabbitMQService.connect();
 
     const server = http.createServer(app);
     server.listen(port, '0.0.0.0', () => console.log(`Server listening on 0.0.0.0:${port}`));

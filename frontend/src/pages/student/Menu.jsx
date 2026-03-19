@@ -82,7 +82,7 @@ export default function Menu() {
     }
   };
 
-  const categories = ['All', ...new Set(items.map(item => item.category))];
+  const categories = ['All', 'Fastfood', 'Drinks', 'Snacks'];
 
   const filteredItems = activeCategory === 'All'
     ? items
@@ -98,14 +98,7 @@ export default function Menu() {
           <h1 className="display-font" style={{ fontSize: '2.5rem' }}>
             Explore Our <span style={{ color: 'var(--accent-primary)' }}>Exquisite Menu</span>
           </h1>
-          <div className="glass" style={{ padding: '12px 24px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', minWidth: '200px', borderLeft: '4px solid var(--accent-primary)' }}>
-            <span style={{ fontSize: '0.75rem', color: 'var(--accent-primary)', textTransform: 'uppercase', letterSpacing: '0.15em', fontWeight: 700 }}>Kitchen Load</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px' }}>
-              <div className="badge-glow" style={{ width: '10px', height: '10px', borderRadius: '50%', background: kitchenLoad > 30 ? '#ff4d4d' : '#2ecc71' }}></div>
-              <span style={{ fontSize: '1.5rem', fontWeight: 900, color: 'white', letterSpacing: '-0.02em' }}>~{kitchenLoad} min</span>
-            </div>
-            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>Estimated Wait</span>
-          </div>
+
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem', maxWidth: '600px' }}>
           Indulge in our curated selection of premium dishes, prepared with the finest ingredients and culinary expertise.

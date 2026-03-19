@@ -10,3 +10,6 @@ tmpclaude*
 dist/
 build/
 .dist/
+
+.env
+node_modules/

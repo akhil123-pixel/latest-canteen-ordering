@@ -17,6 +17,7 @@ const UserSchema = new mongoose.Schema({
   passwordHash: { type: String, required: true },
 
   role: { type: String, enum: roles, default: 'STUDENT' },
+  adminCategory: { type: String, enum: ['Fastfood', 'Drinks', 'Snacks', null], default: null },
   favorites: [{ type: mongoose.Schema.Types.ObjectId, ref: 'MenuItem' }],
   isActive: { type: Boolean, default: true }
 }, { timestamps: true });

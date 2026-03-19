@@ -12,6 +12,7 @@ const OrderItemSnapshotSchema = new mongoose.Schema({
 
 const OrderSchema = new mongoose.Schema({
   studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  adminCategory: { type: String, enum: ['Fastfood', 'Drinks', 'Snacks'], required: true },
   items: { type: [OrderItemSnapshotSchema], required: true, validate: v => Array.isArray(v) && v.length > 0 },
   status: { type: String, enum: ['pending', 'preparing', 'ready', 'completed', 'cancelled'], default: 'pending' },
   tokenNumber: { type: Number, required: true },

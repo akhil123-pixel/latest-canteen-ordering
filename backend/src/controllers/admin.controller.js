@@ -37,10 +37,13 @@ exports.createMenuItem = async (req, res) => {
     const errs = validateMenuInput(payload, false);
     if (errs.length) return error(res, errs.join('; '), 400);
 
+    const adminCat = req.user && req.user.adminCategory ? req.user.adminCategory : null;
+    const finalCategory = adminCat || String(payload.category).trim();
+
     const item = new MenuItem({
       name: String(payload.name).trim(),
       price: Number(payload.price),
-      category: String(payload.category).trim(),
+      category: finalCategory,
       description: payload.description || '',
       isAvailable: payload.isAvailable !== undefined ? (String(payload.isAvailable) === 'true') : true,
       imageUrl: req.file ? `/uploads/${req.file.filename}` : (payload.imageUrl || null)
@@ -64,10 +67,17 @@ exports.updateMenuItem = async (req, res) => {
     const errs = validateMenuInput(payload, true);
     if (errs.length) return error(res, errs.join('; '), 400);
 
+    const adminCat = req.user && req.user.adminCategory ? req.user.adminCategory : null;
     const update = {};
     if (payload.name !== undefined) update.name = String(payload.name).trim();
     if (payload.price !== undefined) update.price = Number(payload.price);
-    if (payload.category !== undefined) update.category = String(payload.category).trim();
+    
+    if (adminCat) {
+      update.category = adminCat;
+    } else if (payload.category !== undefined) {
+      update.category = String(payload.category).trim();
+    }
+    
     if (payload.description !== undefined) update.description = String(payload.description).trim();
     if (payload.isAvailable !== undefined) update.isAvailable = (String(payload.isAvailable) === 'true');
     if (req.file) {
@@ -132,4 +142,37 @@ exports.toggleAvailability = async (req, res) => {
 // keep existing admin stub for stats if needed
 exports.getStats = async (req, res) => {
   return success(res, { msg: 'not implemented' }, 200);
+};
+
+const rabbitMQService = require('../utils/rabbitmq');
+
+exports.streamOrders = (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders(); 
+
+  const adminCat = req.user && req.user.adminCategory ? String(req.user.adminCategory).toLowerCase() : null;
+  const targetQueue = adminCat ? `q_${adminCat}` : null;
+
+  const onNewOrder = (payload) => {
+    if (targetQueue && payload.queue === targetQueue) {
+      res.write(`data: ${JSON.stringify(payload.data)}\n\n`);
+    } else if (!targetQueue) {
+      res.write(`data: ${JSON.stringify(payload.data)}\n\n`);
+    }
+  };
+
+  rabbitMQService.on('new_order', onNewOrder);
+
+  // Keep connection alive
+  const keepAlive = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 30000);
+
+  req.on('close', () => {
+    rabbitMQService.removeListener('new_order', onNewOrder);
+    clearInterval(keepAlive);
+    res.end();
+  });
 };

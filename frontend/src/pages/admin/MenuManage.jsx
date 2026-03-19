@@ -15,7 +15,14 @@ export default function MenuManage() {
   const fetchItems = async () => {
     try {
       const response = await api.get('/menu');
-      setItems(response.data.data.items);
+      const allItems = response.data.data.items;
+      const user = JSON.parse(localStorage.getItem('user') || '{}');
+      
+      if (user && user.adminCategory) {
+        setItems(allItems.filter(item => item.category && item.category.toLowerCase() === user.adminCategory.toLowerCase()));
+      } else {
+        setItems(allItems);
+      }
     } catch (err) {
       setError('Failed to load menu items');
     } finally {
@@ -43,7 +50,7 @@ export default function MenuManage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '40px' }}>
         <div>
           <h1 className="display-font" style={{ fontSize: '2.5rem', marginBottom: '8px' }}>
-            Menu <span style={{ color: 'var(--accent-primary)' }}>Manager</span>
+            {JSON.parse(localStorage.getItem('user') || '{}').adminCategory ? `admin_${JSON.parse(localStorage.getItem('user') || '{}').adminCategory.toLowerCase()} ` : 'Menu '} <span style={{ color: 'var(--accent-primary)' }}>Manager</span>
           </h1>
           <p style={{ color: 'var(--text-secondary)' }}>
             Add, edit, or remove items from the digital menu.

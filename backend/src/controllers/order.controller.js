@@ -39,14 +39,17 @@ exports.createOrder = async (req, res) => {
     const menuDocs = await MenuItem.find({ _id: { $in: menuIds } }).lean();
     if (menuDocs.length !== menuIds.length) return error(res, 'One or more menu items not found', 404);
 
-    // build snapshots and compute total
-    const snapshots = [];
-    let total = 0;
+    // Group snapshots by category
+    const categoryGroups = {};
     for (const doc of menuDocs) {
       if (!doc.isAvailable) return error(res, `Menu item '${doc.name}' is not available`, 400);
       const qty = qtyMap.get(String(doc._id)) || qtyMap.get(doc._id.toString());
       const subtotal = Number((doc.price * qty).toFixed(2));
-      snapshots.push({
+      const category = doc.category || 'Snacks';
+
+      if (!categoryGroups[category]) categoryGroups[category] = { snapshots: [], total: 0 };
+      
+      categoryGroups[category].snapshots.push({
         itemId: doc._id,
         name: doc.name,
         price: doc.price,
@@ -54,39 +57,35 @@ exports.createOrder = async (req, res) => {
         subtotal,
         prepTime: doc.estimatedPrepTime || 10
       });
-      total += subtotal;
+      categoryGroups[category].total += subtotal;
     }
 
-    total = Number(total.toFixed(2));
+    const createdOrders = [];
+    const rabbitMQService = require('../utils/rabbitmq');
 
-    // get next token atomically
-    const { tokenNumber } = await getNextToken();
+    for (const [category, data] of Object.entries(categoryGroups)) {
+      const { tokenNumber } = await getNextToken();
 
-    // computation of estimated wait time for the KITCHEN
-    // sum of prep times for all active orders (pending, preparing)
-    const activeOrders = await Order.find({ status: { $in: ['pending', 'preparing'] } }).lean();
-    let currentLoadMinutes = 0;
-    activeOrders.forEach(o => {
-      (o.items || []).forEach(it => {
-        currentLoadMinutes += (it.prepTime || 10); // fallback to 10 if missing
+      const order = new Order({
+        studentId: userId,
+        adminCategory: category,
+        items: data.snapshots,
+        status: "pending",
+        tokenNumber,
+        scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
+        estimatedWaitTime: 10, // simplified baseline
+        notification: { whatsappSent: false },
+        total: Number(data.total.toFixed(2))
       });
-    });
 
-    const order = new Order({
-      studentId: userId,
-      items: snapshots,
-      status: "pending",
-      tokenNumber,
-      scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
-      estimatedWaitTime: currentLoadMinutes,
-      notification: { whatsappSent: false },
-      total: total
-    });
+      await order.save();
+      createdOrders.push(order);
+      
+      // Publish event to RabbitMQ
+      rabbitMQService.publishOrder(category, order);
+    }
 
-
-    await order.save();
-
-    return success(res, { order }, 201);
+    return success(res, { orders: createdOrders }, 201);
   } catch (err) {
     console.error('createOrder error', err);
     return error(res, 'Failed to create order', 500);
@@ -95,62 +94,7 @@ exports.createOrder = async (req, res) => {
 
 
 
-exports.updateOrderStatus = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { status } = req.body || {};
-
-    const allowed = ['pending', 'preparing', 'ready', 'completed', 'cancelled'];
-    if (!allowed.includes(status)) return error(res, 'Invalid status', 400);
-
-    const order = await Order.findById(id);
-    if (!order) return error(res, 'Order not found', 404);
-
-    // transition rules
-    const transitions = {
-      pending: ['preparing', 'cancelled'],
-      preparing: ['ready'],
-      ready: ['completed'],
-      completed: [],
-      cancelled: []
-    };
-
-    if (!transitions[order.status].includes(status)) {
-      return error(res, `Invalid transition from ${order.status} to ${status}`, 400);
-    }
-
-    order.status = status;
-
-    // WhatsApp trigger when ready
-    if (status === 'ready' && !order.notification?.whatsappSent) {
-      try {
-        const user = await User.findById(order.studentId).lean();
-        if (user?.phone) {
-          // build items summary
-          const itemsText = order.items.map(i => `${i.quantity} x ${i.name}`).join(', ');
-          const tokenLabel = `#${order.tokenNumber}`;
-
-          const { messageId } = await sendOrderReadyWhatsApp({
-            toPhone: user.phone,
-            tokenLabel,
-            itemsText
-          });
-
-          order.notification.whatsappSent = true;
-          order.notification.whatsappMessageId = messageId;
-        }
-      } catch (waErr) {
-        order.notification.whatsappError = waErr?.message || 'WhatsApp send failed';
-      }
-    }
-
-    await order.save();
-    return success(res, { order }, 200);
-  } catch (err) {
-    console.error('updateOrderStatus error', err);
-    return error(res, 'Failed to update status', 500);
-  }
-};
+// Removed duplicate updateOrderStatus
 
 
 
@@ -222,8 +166,13 @@ exports.getActiveOrders = async (req, res) => {
 
     // map requested logical statuses to DB values
     const dbStatuses = ['pending', 'preparing', 'ready'];
+    
+    const query = { status: { $in: dbStatuses } };
+    if (req.user.role === 'ADMIN' && req.user.adminCategory) {
+      query.adminCategory = req.user.adminCategory;
+    }
 
-    const orders = await Order.find({ status: { $in: dbStatuses } })
+    const orders = await Order.find(query)
       .populate('studentId', 'name rollNo phone') // Added phone just in case
       .sort({ createdAt: 1 })
       .lean();
@@ -384,7 +333,11 @@ exports.updateOrderStatus = async (req, res) => {
  */
 exports.getStats = async (req, res) => {
   try {
-    const orders = await Order.find({ status: 'completed' }).lean();
+    const query = { status: 'completed' };
+    if (req.user && req.user.role === 'ADMIN' && req.user.adminCategory) {
+      query.adminCategory = req.user.adminCategory;
+    }
+    const orders = await Order.find(query).lean();
 
     // 1. Revenue Data (Daily for last 7 days)
     const last7Days = [];
