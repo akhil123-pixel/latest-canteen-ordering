@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/api';
 import { useCart } from '../../context/CartContext';
+import EmptyState from '../../components/common/EmptyState';
 
 export default function Favorites() {
     const [items, setItems] = useState([]);
@@ -26,108 +27,77 @@ export default function Favorites() {
     const toggleFavorite = async (itemId) => {
         try {
             await api.post(`/user/favorites/${itemId}`);
-            // Remove from list immediately in the Favorites page
             setItems(items.filter(it => (it._id || it.id) !== itemId));
         } catch (err) {
             console.error('Failed to remove from favorites', err);
         }
     };
 
-    if (loading) return <div style={{ textAlign: 'center', padding: '100px', color: 'var(--text-secondary)' }}>Loading your favorites...</div>;
+    if (loading) return <div className="text-center py-24 text-textSecondary animate-pulse font-medium">Loading your favorites...</div>;
 
     return (
-        <div>
-            <div style={{ marginBottom: '40px' }}>
-                <h1 className="display-font" style={{ fontSize: '2.5rem', marginBottom: '16px' }}>
-                    Your <span style={{ color: 'var(--accent-primary)' }}>Favorites</span>
+        <div className="max-w-7xl mx-auto pb-12">
+            <div className="mb-8">
+                <h1 className="text-3xl font-extrabold text-textPrimary tracking-tight mb-2">
+                    Your <span className="text-primary">Favorites</span>
                 </h1>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem', maxWidth: '600px' }}>
+                <p className="text-textSecondary text-lg max-w-2xl">
                     The dishes you love the most, all in one place.
                 </p>
             </div>
 
             {items.length === 0 ? (
-                <div className="glass-card" style={{ padding: '60px', textAlign: 'center' }}>
-                    <div style={{ fontSize: '4rem', marginBottom: '24px' }}>🍽️</div>
-                    <h2 style={{ marginBottom: '12px' }}>No favorites yet</h2>
-                    <p style={{ color: 'var(--text-secondary)' }}>Go to the menu and tap the heart icon on any dish you like!</p>
-                </div>
+                <EmptyState 
+                    icon="🍽️"
+                    title="No favorites yet"
+                    subtitle="Go to the menu and tap the heart icon on any dish you like!"
+                />
             ) : (
-                <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-                    gap: '32px'
-                }}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {items.map(item => (
                         <div
                             key={item._id || item.id}
-                            className="glass-card"
-                            style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+                            className="bg-white rounded-card shadow-sm border border-gray-100 overflow-hidden flex flex-col group hover:shadow-float transition-all duration-300"
                         >
-                            <div style={{ position: 'relative', height: '220px', borderRadius: '20px 20px 0 0', overflow: 'hidden' }}>
+                            <div className="relative aspect-[4/3] w-full overflow-hidden bg-gray-100">
                                 <img
-                                    src={item.imageUrl || item.image || '/placeholder-food.jpg'}
+                                    src={item.imageUrl || item.image || '/placeholder-food.png'}
                                     alt={item.name}
-                                    style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: item.isAvailable ? 1 : 0.4 }}
+                                    className={`w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 ${!item.isAvailable ? 'opacity-40 grayscale' : ''}`}
+                                    onError={(e) => { e.target.src = '/placeholder-food.png'; }}
                                 />
                                 {!item.isAvailable && (
-                                    <div style={{
-                                        position: 'absolute',
-                                        top: '50%',
-                                        left: '50%',
-                                        transform: 'translate(-50%, -50%)',
-                                        background: 'rgba(0,0,0,0.7)',
-                                        color: 'white',
-                                        padding: '6px 12px',
-                                        borderRadius: '10px',
-                                        fontWeight: 700,
-                                        fontSize: '0.8rem',
-                                        textTransform: 'uppercase'
-                                    }}>
-                                        Out of Stock
+                                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center backdrop-blur-[2px]">
+                                        <span className="bg-black/80 text-white px-4 py-2 rounded-lg font-bold text-sm uppercase tracking-widest shadow-lg border border-white/20">
+                                            Out of Stock
+                                        </span>
                                     </div>
                                 )}
                                 <button
                                     onClick={() => toggleFavorite(item._id || item.id)}
-                                    style={{
-                                        position: 'absolute',
-                                        top: '16px',
-                                        left: '16px',
-                                        background: 'rgba(239, 68, 68, 0.9)',
-                                        border: 'none',
-                                        borderRadius: '50%',
-                                        width: '40px',
-                                        height: '40px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        cursor: 'pointer',
-                                        color: 'white',
-                                        fontSize: '1.2rem',
-                                        boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-                                        transition: 'var(--transition-smooth)'
-                                    }}
+                                    className="absolute top-3 left-3 p-2 bg-white/80 backdrop-blur-md rounded-full shadow-sm hover:bg-white hover:scale-110 transition-all text-lg"
                                 >
                                     ❤️
                                 </button>
                             </div>
 
-                            <div style={{ padding: '24px', flex: 1, display: 'flex', flexDirection: 'column' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}>
-                                    <h3 style={{ fontSize: '1.25rem' }}>{item.name}</h3>
-                                    <span style={{ fontWeight: 700, color: 'var(--accent-secondary)' }}>₹{item.price}</span>
+                            <div className="p-5 flex flex-col flex-1">
+                                <div className="flex justify-between items-start mb-2 gap-2">
+                                    <h3 className="font-bold text-textPrimary text-lg leading-tight line-clamp-2">{item.name}</h3>
+                                    <span className="font-extrabold text-success text-lg shrink-0">₹{item.price}</span>
                                 </div>
-                                <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '24px', flex: 1 }}>
-                                    {item.description}
+                                <p className="text-textSecondary text-sm line-clamp-2 mb-4 flex-1">
+                                    {item.description || "A delicious treat freshly prepared in our kitchens."}
                                 </p>
-                                <button
-                                    className={item.isAvailable ? "btn-primary" : "btn-secondary"}
-                                    style={{ cursor: item.isAvailable ? 'pointer' : 'not-allowed', opacity: item.isAvailable ? 1 : 0.6 }}
-                                    disabled={!item.isAvailable}
-                                    onClick={() => item.isAvailable && addToCart(item)}
-                                >
-                                    {item.isAvailable ? 'Add to Cart' : 'Out of Stock'}
-                                </button>
+                                <div className="mt-auto pt-4 border-t border-gray-100">
+                                    <button
+                                        className={`w-full ${item.isAvailable ? "btn-primary" : "bg-gray-100 text-gray-400 font-semibold rounded-btn cursor-not-allowed"}`}
+                                        disabled={!item.isAvailable}
+                                        onClick={() => item.isAvailable && addToCart(item)}
+                                    >
+                                        {item.isAvailable ? 'Add to Cart' : 'Out of Stock'}
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     ))}

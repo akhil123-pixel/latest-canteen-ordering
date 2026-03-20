@@ -1,44 +1,39 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../../api/api';
 import { useCart } from '../../context/CartContext';
-import { useNavigate } from 'react-router-dom';
+import { useToast } from '../../context/ToastContext';
+import EmptyState from '../../components/common/EmptyState';
+
+const statusConfig = {
+  pending:   { label: 'Order Placed', classes: 'bg-gray-100 text-gray-600'   },
+  preparing: { label: 'Preparing',     classes: 'bg-amber-100 text-amber-600' },
+  ready:     { label: 'Ready! 🔔',     classes: 'bg-green-100 text-green-600' },
+  completed: { label: 'Collected',     classes: 'bg-blue-100 text-blue-600'   },
+  cancelled: { label: 'Cancelled',     classes: 'bg-red-100 text-red-500'     },
+};
 
 export default function Orders() {
     const [orders, setOrders] = useState([]);
-    const { addToCart, clearCart } = useCart();
-    const navigate = useNavigate();
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
-    const [reviewingItem, setReviewingItem] = useState(null); // { menuItemId, orderId, name }
+    const [activeTab, setActiveTab] = useState('active');
+    const [reviewingItem, setReviewingItem] = useState(null);
     const [reviewData, setReviewData] = useState({ rating: 5, comment: '' });
     const [submitting, setSubmitting] = useState(false);
-
-    const handleOrderAgain = (order) => {
-        clearCart();
-        order.items.forEach(item => {
-            const product = {
-                _id: item.itemId,
-                name: item.name,
-                price: item.price,
-                imageUrl: item.imageUrl
-            };
-            for (let i = 0; i < item.quantity; i++) {
-                addToCart(product);
-            }
-        });
-        navigate('/cart');
-    };
-
     const [prevReadyOrders, setPrevReadyOrders] = useState(new Set());
+    const [cancelModal, setCancelModal] = useState(null); // { orderId, tokenNumber }
+    const [cancelling, setCancelling] = useState(false);
+
+    const { addToCart, clearCart } = useCart();
+    const navigate = useNavigate();
+    const toast = useToast();
 
     useEffect(() => {
-        // Request notification permission on mount
         if ('Notification' in window && Notification.permission === 'default') {
             Notification.requestPermission();
         }
-
         fetchOrders();
-        const interval = setInterval(fetchOrders, 10000); // Poll every 10s
+        const interval = setInterval(fetchOrders, 10000);
         return () => clearInterval(interval);
     }, []);
 
@@ -48,29 +43,24 @@ export default function Orders() {
             const newOrders = response.data.data.orders;
             setOrders(newOrders);
 
-            // Check for newly 'ready' orders to notify
             const currentReadyIds = new Set(
-                newOrders
-                    .filter(o => o.status === 'ready')
-                    .map(o => o._id || o.id)
+                newOrders.filter(o => o.status === 'ready').map(o => o._id || o.id)
             );
 
-            // Detect transition to 'ready'
             if ('Notification' in window && Notification.permission === 'granted') {
                 newOrders.forEach(order => {
                     const orderId = order._id || order.id;
                     if (order.status === 'ready' && !prevReadyOrders.has(orderId)) {
                         new Notification('🍽️ Order Ready!', {
-                            body: `Your order #${order.tokenNumber} is prepared and ready for collection.`,
-                            icon: '/logo192.png' // or any available app icon
+                            body: `Your kmitCanteen order #${order.tokenNumber} is ready for collection!`,
                         });
+                        toast.success(`Order #${order.tokenNumber} is ready!`);
                     }
                 });
             }
-
             setPrevReadyOrders(currentReadyIds);
         } catch (err) {
-            setError('Failed to load your orders.');
+            toast.error('Failed to load your orders.');
         } finally {
             setLoading(false);
         }
@@ -78,12 +68,45 @@ export default function Orders() {
 
     const handleCollect = async (id) => {
         try {
-            await api.patch(`/orders/${id}/status`, { status: 'COLLECTED' });
+            await api.patch(`/orders/${id}/status`, { status: 'completed' });
             setOrders(orders.map(o => (o._id || o.id) === id ? { ...o, status: 'completed' } : o));
-            alert('Order marked as collected!');
+            toast.success('Order marked as collected. Enjoy your meal!');
         } catch (err) {
-            alert('Failed to update status.');
+            toast.error('Failed to update status.');
         }
+    };
+
+    const handleCancelOrder = async () => {
+        if (!cancelModal) return;
+        setCancelling(true);
+        try {
+            await api.patch(`/orders/${cancelModal.orderId}/cancel`);
+            setOrders(prev =>
+                prev.map(o => (o._id || o.id) === cancelModal.orderId ? { ...o, status: 'cancelled' } : o)
+            );
+            toast.success('Order cancelled successfully.');
+            setCancelModal(null);
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Could not cancel order.');
+        } finally {
+            setCancelling(false);
+        }
+    };
+
+    const handleOrderAgain = (order) => {
+        clearCart();
+        order.items.forEach(item => {
+            for (let i = 0; i < item.quantity; i++) {
+                addToCart({
+                    _id: item.itemId,
+                    name: item.name,
+                    price: item.price,
+                    imageUrl: item.imageUrl
+                });
+            }
+        });
+        toast.info('Items added to cart.');
+        navigate('/cart');
     };
 
     const handleReviewSubmit = async (e) => {
@@ -98,145 +121,276 @@ export default function Orders() {
             });
             setReviewingItem(null);
             setReviewData({ rating: 5, comment: '' });
-            alert('Review submitted! Thank you.');
+            toast.success('Review submitted! Thank you.');
         } catch (err) {
-            alert(err.response?.data?.message || 'Failed to submit review.');
+            toast.error(err.response?.data?.message || 'Failed to submit review.');
         } finally {
             setSubmitting(false);
         }
     };
 
-    if (loading) return <div style={{ textAlign: 'center', padding: '100px', color: 'var(--text-secondary)' }}>Loading your orders...</div>;
+    const activeOrders = orders.filter(o => !['completed', 'cancelled'].includes(o.status));
+    const pastOrders = orders.filter(o => ['completed', 'cancelled'].includes(o.status));
+    
+    const displayOrders = activeTab === 'active' ? activeOrders : pastOrders;
+
+    const getTimelineIndex = (status) => {
+        switch(status) {
+            case 'pending': return 0;
+            case 'preparing': return 1;
+            case 'ready': return 2;
+            case 'completed': return 3;
+            default: return -1;
+        }
+    };
+
+    const StatusTimeline = ({ status }) => {
+        if (status === 'cancelled') {
+            return (
+                <div className="flex items-center gap-2 text-error font-bold bg-error/10 px-4 py-2 rounded-lg w-fit">
+                    <span className="line-through">Order Cancelled</span>
+                </div>
+            );
+        }
+
+        const steps = ['Placed', 'Preparing', 'Ready', 'Collected'];
+        const currentIndex = getTimelineIndex(status);
+
+        return (
+            <div className="flex items-center justify-between w-full max-w-lg mt-4 mb-2">
+                {steps.map((step, idx) => {
+                    const isCompleted = idx < currentIndex;
+                    const isCurrent = idx === currentIndex;
+                    
+                    let bgCol = "bg-gray-200";
+                    let textCol = "text-gray-400";
+                    let ring = "";
+                    
+                    if (isCompleted || isCurrent) {
+                        if (step === 'Placed') { bgCol = 'bg-gray-400'; textCol = 'text-gray-700'; }
+                        if (step === 'Preparing') { bgCol = 'bg-warning'; textCol = 'text-warning'; if(isCurrent) ring='animate-pulse ring-4 ring-warning/30'; }
+                        if (step === 'Ready') { bgCol = 'bg-success'; textCol = 'text-success'; if(isCurrent) ring='animate-bounce ring-4 ring-success/30'; }
+                        if (step === 'Collected') { bgCol = 'bg-green-700'; textCol = 'text-green-700'; }
+                    }
+
+                    return (
+                        <div key={step} className="flex flex-col items-center relative z-10">
+                            <div className={`w-6 h-6 rounded-full flex items-center justify-center text-white text-[10px] sm:text-xs font-bold transition-all duration-500 shadow-sm ${bgCol} ${ring}`}>
+                                {isCompleted ? '✓' : idx + 1}
+                            </div>
+                            <span className={`text-[10px] sm:text-xs font-bold mt-2 uppercase tracking-wide transition-colors duration-500 ${isCurrent ? textCol : isCompleted ? 'text-gray-500' : 'text-gray-300'}`}>
+                                {step}
+                            </span>
+                            {/* Connector Line */}
+                            {idx < steps.length - 1 && (
+                                <div className={`absolute top-3 left-6 w-[calc(100vw_-_6rem)] max-w-[120px] sm:max-w-[140px] h-1 -z-10 -mr-2 transition-colors duration-500 ${isCompleted ? bgCol : 'bg-gray-200'}`} style={{ transform: 'translateX(3px)' }}></div>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+        );
+    };
 
     return (
-        <div>
-            <div style={{ marginBottom: '40px' }}>
-                <h1 className="display-font" style={{ fontSize: '2.5rem', marginBottom: '16px' }}>
-                    Your <span style={{ color: 'var(--accent-secondary)' }}>Orders</span>
+        <div className="max-w-4xl mx-auto pb-12">
+            <div className="mb-8">
+                <h1 className="text-3xl font-extrabold text-textPrimary tracking-tight mb-2">
+                    Your <span className="text-primary">Orders</span>
                 </h1>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem', maxWidth: '600px' }}>
-                    Track your live orders and review completed meals.
-                </p>
+                <p className="text-textSecondary">Track your live orders or review past culinary experiences.</p>
             </div>
 
-            <div style={{ display: 'grid', gap: '24px' }}>
-                {orders.filter(o => o.status !== 'completed').length === 0 ? (
-                    <div className="glass-card" style={{ padding: '60px', textAlign: 'center' }}>
-                        <p style={{ color: 'var(--text-secondary)' }}>You haven't placed any orders yet.</p>
-                    </div>
-                ) : (
-                    orders.filter(o => o.status !== 'completed').map(order => (
-                        <div key={order._id || order.id} className="glass-card" style={{ padding: '30px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', alignItems: 'flex-start' }}>
-                                <div>
-                                    <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>TOKEN #{order.tokenNumber}</span>
-                                    <div style={{ marginTop: '4px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{new Date(order.createdAt).toLocaleString()}</div>
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
-                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                        <div style={{
-                                            padding: '6px 14px',
-                                            borderRadius: '30px',
-                                            fontSize: '0.8rem',
-                                            fontWeight: 700,
-                                            textTransform: 'uppercase',
-                                            background: order.status === 'completed' ? 'rgba(16, 185, 129, 0.1)' : (order.status === 'ready' ? 'rgba(212, 175, 55, 0.1)' : 'rgba(255, 255, 255, 0.05)'),
-                                            color: order.status === 'completed' ? '#10b981' : (order.status === 'ready' ? 'var(--accent-primary)' : 'var(--text-secondary)'),
-                                            border: `1px solid ${order.status === 'completed' ? '#10b981' : (order.status === 'ready' ? 'var(--accent-primary)' : 'var(--glass-border)')}`
-                                        }}>
-                                            {order.status}
+            {/* Tabs */}
+            <div className="flex border-b border-gray-200 mb-8">
+                <button 
+                    onClick={() => setActiveTab('active')}
+                    className={`pb-3 px-6 text-sm font-bold tracking-wide uppercase transition-all ${activeTab === 'active' ? 'text-primary border-b-2 border-primary' : 'text-textSecondary hover:text-gray-800'}`}
+                >
+                    Active Orders ({activeOrders.length})
+                </button>
+                <button 
+                    onClick={() => setActiveTab('past')}
+                    className={`pb-3 px-6 text-sm font-bold tracking-wide uppercase transition-all ${activeTab === 'past' ? 'text-primary border-b-2 border-primary' : 'text-textSecondary hover:text-gray-800'}`}
+                >
+                    Past Orders
+                </button>
+            </div>
+
+            {/* Orders List */}
+            {loading ? (
+                <div className="text-center py-20 text-textSecondary animate-pulse font-medium">Loading your orders...</div>
+            ) : displayOrders.length === 0 ? (
+                <EmptyState 
+                    icon={activeTab === 'active' ? '🥡' : '📜'}
+                    title={activeTab === 'active' ? "No active orders" : "No past orders"}
+                    subtitle={activeTab === 'active' ? "Place an order to see it tracked here!" : "Your order history will appear here."}
+                    actionText="Browse Menu"
+                    onAction={() => navigate('/menu')}
+                />
+            ) : (
+                <div className="space-y-6">
+                    {displayOrders.map(order => {
+                        const uniqueCats = [...new Set(order.items.map(i => i.category || 'Item'))];
+                        
+                        return (
+                            <div key={order._id || order.id} className="card hover:shadow-float transition-all duration-300">
+                                {/* Header */}
+                                <div className="flex flex-col sm:flex-row justify-between items-start gap-4 mb-6">
+                                    <div>
+                                        <div className="flex items-center gap-3 mb-1">
+                                            <span className="text-sm font-bold text-textSecondary tracking-wider uppercase">Token No.</span>
+                                            <span className="text-3xl font-black text-primary bg-primary/10 px-3 py-0.5 rounded-lg border border-primary/20 shadow-sm">{order.tokenNumber}</span>
                                         </div>
-                                        <button
-                                            onClick={() => handleOrderAgain(order)}
-                                            className="btn-secondary"
-                                            style={{ padding: '6px 12px', fontSize: '0.75rem' }}
-                                        >
-                                            Order Again
-                                        </button>
+                                        <p className="text-xs text-textMuted font-medium">{new Date(order.createdAt).toLocaleString()}</p>
                                     </div>
-                                    {order.status === 'ready' && (
-                                        <button
-                                            onClick={() => handleCollect(order._id || order.id)}
-                                            className="btn-primary"
-                                            style={{ padding: '4px 12px', fontSize: '0.8rem', width: 'auto' }}
-                                        >
-                                            Mark Collected
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div style={{ marginBottom: '24px' }}>
-                                {order.items.map((item, i) => (
-                                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', alignItems: 'center' }}>
-                                        <span style={{ color: 'var(--text-primary)' }}>{item.quantity}x {item.name}</span>
-                                        {order.status === 'completed' && (
-                                            <button
-                                                className="glass"
-                                                onClick={() => setReviewingItem({ menuItemId: item.itemId, orderId: order._id || order.id, name: item.name })}
-                                                style={{ fontSize: '0.8rem', padding: '6px 12px', borderRadius: '8px', color: 'var(--accent-primary)', cursor: 'pointer' }}
-                                            >
-                                                Write Review
-                                            </button>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {/* Status badge */}
+                                        {statusConfig[order.status] && (
+                                            <span className={`text-xs font-bold px-3 py-1 rounded-full ${statusConfig[order.status].classes}`}>
+                                                {statusConfig[order.status].label}
+                                            </span>
                                         )}
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '20px', borderTop: '1px solid var(--glass-border)' }}>
-                                <span style={{ color: 'var(--text-secondary)' }}>Total Amount</span>
-                                <span style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent-secondary)' }}>₹{order.total}</span>
-                            </div>
-                        </div>
-                    ))
-                )}
-            </div>
-
-            {/* Review Modal */}
-            {
-                reviewingItem && (
-                    <div style={{
-                        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-                        background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)', zIndex: 3000,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px'
-                    }} onClick={() => setReviewingItem(null)}>
-                        <div className="glass-card" style={{ maxWidth: '450px', width: '100%', padding: '40px' }} onClick={e => e.stopPropagation()}>
-                            <h3 className="display-font" style={{ fontSize: '1.8rem', marginBottom: '8px' }}>Review Dish</h3>
-                            <p style={{ color: 'var(--text-secondary)', marginBottom: '32px' }}>How was the <strong>{reviewingItem.name}</strong>?</p>
-
-                            <form onSubmit={handleReviewSubmit}>
-                                <div style={{ marginBottom: '24px' }}>
-                                    <label style={{ display: 'block', color: 'var(--text-secondary)', marginBottom: '12px', fontSize: '0.9rem' }}>Rating</label>
-                                    <div style={{ display: 'flex', gap: '12px', fontSize: '1.5rem', cursor: 'pointer' }}>
-                                        {[1, 2, 3, 4, 5].map(star => (
-                                            <span key={star} onClick={() => setReviewData({ ...reviewData, rating: star })}>
-                                                {star <= reviewData.rating ? '⭐' : '☆'}
+                                        {uniqueCats.map(cat => (
+                                            <span key={cat} className="text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded bg-gray-100 text-gray-600 border border-gray-200">
+                                                {cat}
                                             </span>
                                         ))}
                                     </div>
                                 </div>
 
-                                <div style={{ marginBottom: '32px' }}>
-                                    <label style={{ display: 'block', color: 'var(--text-secondary)', marginBottom: '12px', fontSize: '0.9rem' }}>Your Experience</label>
-                                    <textarea
-                                        className="glass"
-                                        required
-                                        placeholder="The flavors were amazing..."
-                                        style={{ width: '100%', padding: '16px', borderRadius: '12px', color: 'white', border: '1px solid var(--glass-border)', minHeight: '120px', resize: 'none' }}
-                                        value={reviewData.comment}
-                                        onChange={e => setReviewData({ ...reviewData, comment: e.target.value })}
-                                    />
+                                {/* Timeline */}
+                                <div className="bg-gray-50 rounded-xl p-5 mb-6 border border-gray-100 flex items-center justify-center overflow-hidden">
+                                    <StatusTimeline status={order.status} />
                                 </div>
 
-                                <div style={{ display: 'flex', gap: '16px' }}>
-                                    <button type="button" onClick={() => setReviewingItem(null)} style={{ flex: 1, background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>Cancel</button>
-                                    <button type="submit" className="btn-primary" disabled={submitting} style={{ flex: 2 }}>{submitting ? 'Submitting...' : 'Post Review'}</button>
+                                {/* Items */}
+                                <div className="space-y-3 mb-6">
+                                    {order.items.map((item, i) => (
+                                        <div key={i} className="flex justify-between items-center py-2 border-b border-gray-50 last:border-0">
+                                             <div className="flex items-center gap-3">
+                                                <span className="bg-gray-100 text-gray-700 px-2 py-0.5 rounded text-xs font-bold">{item.quantity}x</span>
+                                                <span className={`font-medium ${order.status === 'cancelled' ? 'text-gray-400 line-through' : 'text-textPrimary'}`}>{item.name}</span>
+                                            </div>
+                                            <div className="flex items-center gap-4">
+                                                <span className="text-textSecondary font-medium text-sm">₹{(item.price * item.quantity).toFixed(2)}</span>
+                                                {order.status === 'completed' && (
+                                                    <button
+                                                        onClick={() => setReviewingItem({ menuItemId: item.itemId, orderId: order._id || order.id, name: item.name })}
+                                                        className="text-xs font-bold text-primary hover:text-white border border-primary hover:bg-primary px-3 py-1 rounded-md transition-colors"
+                                                    >
+                                                        Review
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
                                 </div>
-                            </form>
+
+                                <div className="flex flex-col sm:flex-row justify-between items-center pt-4 border-t border-gray-100 gap-3">
+                                    <div className="flex flex-col">
+                                        <span className="text-xs text-textSecondary uppercase tracking-wider font-bold">Total Amount</span>
+                                        <span className="text-2xl font-black text-textPrimary">₹{order.total.toFixed(2)}</span>
+                                    </div>
+                                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                                        {/* Cancel — only for pending orders */}
+                                        {order.status === 'pending' && (
+                                            <button
+                                                onClick={() => setCancelModal({ orderId: order._id || order.id, tokenNumber: order.tokenNumber })}
+                                                className="flex-1 sm:flex-none py-2 px-4 rounded-xl border-2 border-red-400 text-red-500 font-semibold text-sm hover:bg-red-500 hover:text-white transition-all duration-200 flex items-center justify-center gap-2"
+                                            >
+                                                ✕ Cancel Order
+                                            </button>
+                                        )}
+                                        <button onClick={() => handleOrderAgain(order)} className="flex-1 sm:flex-none btn-secondary py-2 text-sm">
+                                            Reorder
+                                        </button>
+                                        {order.status === 'ready' && (
+                                            <button onClick={() => handleCollect(order._id || order.id)} className="flex-1 sm:flex-none btn-primary py-2 text-sm shadow-[0_4px_14px_0_rgb(34,197,94,0.39)]">
+                                                Mark Collected
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )
+                    })}
+                </div>
+            )}
+
+            {/* Cancel Order Confirmation Modal */}
+            {cancelModal && (
+                <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+                        <h3 className="text-lg font-bold text-gray-800">Cancel Order?</h3>
+                        <p className="text-sm text-gray-500 mt-2">
+                            Are you sure you want to cancel Token <strong className="text-gray-800">#{cancelModal.tokenNumber}</strong>? This action cannot be undone.
+                        </p>
+                        <div className="flex gap-3 mt-5">
+                            <button
+                                onClick={() => setCancelModal(null)}
+                                disabled={cancelling}
+                                className="flex-1 py-2 rounded-xl border border-gray-300 text-gray-600 font-medium hover:bg-gray-50 transition-all"
+                            >
+                                Keep Order
+                            </button>
+                            <button
+                                onClick={handleCancelOrder}
+                                disabled={cancelling}
+                                className="flex-1 py-2 rounded-xl bg-red-500 text-white font-semibold hover:bg-red-600 transition-all disabled:opacity-60"
+                            >
+                                {cancelling ? 'Cancelling...' : 'Yes, Cancel'}
+                            </button>
                         </div>
                     </div>
-                )
-            }
-        </div >
+                </div>
+            )}
+
+            {/* Review Modal */}
+            {reviewingItem && (
+                <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-[24px] max-w-sm w-full p-8 shadow-2xl animate-[slideIn_0.2s_ease-out] z-50">
+                        <h3 className="text-2xl font-bold text-textPrimary mb-2">Rate your meal</h3>
+                        <p className="text-textSecondary text-sm mb-6">How was the <strong className="text-textPrimary">{reviewingItem.name}</strong>?</p>
+
+                        <form onSubmit={handleReviewSubmit} className="space-y-6">
+                            <div>
+                                <label className="block text-sm font-bold text-textSecondary mb-3">Your Rating</label>
+                                <div className="flex gap-2">
+                                    {[1, 2, 3, 4, 5].map(star => (
+                                        <button 
+                                            key={star} type="button" 
+                                            onClick={() => setReviewData({ ...reviewData, rating: star })}
+                                            className="text-3xl hover:scale-110 transition-transform focus:outline-none"
+                                        >
+                                            {star <= reviewData.rating ? '⭐' : <span className="text-gray-300">★</span>}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-bold text-textSecondary mb-2">Thoughts (Optional)</label>
+                                <textarea
+                                    className="input-field w-full min-h-[100px] resize-none"
+                                    placeholder="Tell us what you loved..."
+                                    value={reviewData.comment}
+                                    onChange={e => setReviewData({ ...reviewData, comment: e.target.value })}
+                                />
+                            </div>
+
+                            <div className="flex gap-3">
+                                <button type="button" onClick={() => setReviewingItem(null)} className="flex-1 py-3 text-textSecondary font-bold hover:bg-gray-100 rounded-btn transition-colors">
+                                    Cancel
+                                </button>
+                                <button type="submit" disabled={submitting} className="flex-1 btn-primary py-3">
+                                    {submitting ? 'Sending...' : 'Post Review'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </div>
     );
 }

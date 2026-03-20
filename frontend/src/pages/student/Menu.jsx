@@ -1,72 +1,40 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../../api/api';
 import { useCart } from '../../context/CartContext';
+import { useToast } from '../../context/ToastContext';
+import { CardSkeleton } from '../../components/common/Loader';
+import EmptyState from '../../components/common/EmptyState';
 
 export default function Menu() {
   const [items, setItems] = useState([]);
-  const [kitchenLoad, setKitchenLoad] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
-  const [selectedItem, setSelectedItem] = useState(null);
   const [favorites, setFavorites] = useState([]);
-  const [reviews, setReviews] = useState([]);
-  const [loadingReviews, setLoadingReviews] = useState(false);
-  const { addToCart } = useCart();
+  
+  const { cart, addToCart, updateQuantity, cartCount, cartTotal } = useCart();
+  const toast = useToast();
+  const navigate = useNavigate();
 
   useEffect(() => {
     const fetchInitialData = async () => {
       try {
-        const [menuRes, loadRes] = await Promise.all([
+        const [menuRes, favRes] = await Promise.all([
           api.get('/menu'),
-          api.get('/orders/load')
+          api.get('/user/favorites').catch(() => ({ data: { data: { favorites: [] } } }))
         ]);
         setItems(menuRes.data.data.items);
-        setKitchenLoad(loadRes.data.data.estimatedWaitMinutes);
+        if (favRes.data?.data?.favorites) {
+            setFavorites(favRes.data.data.favorites.map(f => f._id || f.id));
+        }
       } catch (err) {
-        setError('Failed to load menu items. Please try again later.');
+        toast.error('Failed to load menu items.');
       } finally {
         setLoading(false);
       }
     };
     fetchInitialData();
-    fetchFavorites();
-
-    const interval = setInterval(async () => {
-      try {
-        const res = await api.get('/orders/load');
-        setKitchenLoad(res.data.data.estimatedWaitMinutes);
-      } catch (e) { }
-    }, 15000);
-    return () => clearInterval(interval);
   }, []);
-
-  const fetchFavorites = async () => {
-    try {
-      const response = await api.get('/user/favorites');
-      setFavorites(response.data.data.favorites.map(f => f._id || f.id));
-    } catch (err) {
-      console.error('Failed to load favorites', err);
-    }
-  };
-
-  const fetchReviews = async (itemId) => {
-    setLoadingReviews(true);
-    try {
-      const response = await api.get(`/reviews/item/${itemId}`);
-      setReviews(response.data.data.reviews);
-    } catch (err) {
-      console.error('Failed to load reviews', err);
-    } finally {
-      setLoadingReviews(false);
-    }
-  };
-
-  useEffect(() => {
-    if (selectedItem) {
-      fetchReviews(selectedItem._id || selectedItem.id);
-    }
-  }, [selectedItem]);
 
   const toggleFavorite = async (e, itemId) => {
     e.stopPropagation();
@@ -74,243 +42,181 @@ export default function Menu() {
       const response = await api.post(`/user/favorites/${itemId}`);
       if (response.data.data.isFavorite) {
         setFavorites([...favorites, itemId]);
+        toast.success('Added to favorites');
       } else {
         setFavorites(favorites.filter(id => id !== itemId));
       }
     } catch (err) {
-      console.error('Failed to toggle favorite', err);
+      toast.error('Could not update favorites');
     }
   };
 
   const categories = ['All', 'Fastfood', 'Drinks', 'Snacks'];
-
+  
   const filteredItems = activeCategory === 'All'
     ? items
     : items.filter(item => item.category === activeCategory);
 
-  if (loading) return <div style={{ textAlign: 'center', padding: '100px', color: 'var(--text-secondary)' }}>Loading our exquisite menu...</div>;
-  if (error) return <div style={{ textAlign: 'center', padding: '100px', color: '#ef4444' }}>{error}</div>;
+  const getCartQuantity = (itemId) => {
+      const found = cart.find(c => (c.id || c._id) === itemId);
+      return found ? found.quantity : 0;
+  };
 
   return (
-    <div>
-      <div style={{ marginBottom: '40px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px', gap: '20px' }}>
-          <h1 className="display-font" style={{ fontSize: '2.5rem' }}>
-            Explore Our <span style={{ color: 'var(--accent-primary)' }}>Exquisite Menu</span>
-          </h1>
-
-        </div>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem', maxWidth: '600px' }}>
-          Indulge in our curated selection of premium dishes, prepared with the finest ingredients and culinary expertise.
+    <div className="relative pb-24">
+      {/* Header */}
+      <div className="mb-8">
+        <h1 className="text-4xl font-extrabold text-textPrimary tracking-tight mb-3">
+          Explore <span className="text-primary">kmitCanteen</span>
+        </h1>
+        <p className="text-textSecondary text-lg max-w-2xl">
+          Discover a diverse culinary selection curated strictly for the KMIT campus. 
+          Tap, customize, and order instantly.
         </p>
       </div>
 
-      {/* Category Tabs */}
-      <div style={{
-        display: 'flex',
-        gap: '12px',
-        marginBottom: '40px',
-        overflowX: 'auto',
-        paddingBottom: '8px',
-        scrollbarWidth: 'none'
-      }}>
-        {categories.map(category => (
-          <button
-            key={category}
-            onClick={() => setActiveCategory(category)}
-            className={`category-pill ${activeCategory === category ? 'active' : ''}`}
-            style={{ flexShrink: 0 }}
-          >
-            {category}
-          </button>
-        ))}
-      </div>
-
-      {/* Grid */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-        gap: '32px'
-      }}>
-        {filteredItems.map(item => (
-          <div
-            key={item._id || item.id}
-            className="glass-card"
-            style={{ display: 'flex', flexDirection: 'column', height: '100%', cursor: 'pointer' }}
-            onClick={() => setSelectedItem(item)}
-          >
-            <div style={{ position: 'relative', height: '220px', borderRadius: '20px 20px 0 0', overflow: 'hidden' }}>
-              <img
-                src={item.imageUrl || item.image || '/placeholder-food.jpg'}
-                alt={item.name}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: item.isAvailable ? 1 : 0.4 }}
-              />
-              {!item.isAvailable && (
-                <div style={{
-                  position: 'absolute',
-                  top: '50%',
-                  left: '50%',
-                  transform: 'translate(-50%, -50%)',
-                  background: 'rgba(0,0,0,0.7)',
-                  color: 'white',
-                  padding: '8px 16px',
-                  borderRadius: '12px',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                  textTransform: 'uppercase',
-                  border: '1px solid rgba(255,255,255,0.2)'
-                }}>
-                  Out of Stock
-                </div>
-              )}
-              <button
-                onClick={(e) => toggleFavorite(e, item._id || item.id)}
-                style={{
-                  position: 'absolute',
-                  top: '16px',
-                  left: '16px',
-                  background: favorites.includes(item._id || item.id) ? 'rgba(239, 68, 68, 0.9)' : 'rgba(0,0,0,0.4)',
-                  backdropFilter: 'blur(8px)',
-                  border: 'none',
-                  borderRadius: '50%',
-                  width: '40px',
-                  height: '40px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  fontSize: '1.2rem',
-                  transition: 'var(--transition-smooth)',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)'
-                }}
-              >
-                {favorites.includes(item._id || item.id) ? '❤️' : '🤍'}
-              </button>
-              <div style={{
-                position: 'absolute',
-                top: '16px',
-                right: '16px',
-                padding: '6px 12px',
-                borderRadius: '12px',
-                background: 'rgba(0,0,0,0.6)',
-                backdropFilter: 'blur(4px)',
-                color: 'white',
-                fontSize: '0.8rem',
-                fontWeight: 700
-              }}>
-                ⭐ {item.rating}
-              </div>
-            </div>
-
-            <div style={{ padding: '24px', flex: 1, display: 'flex', flexDirection: 'column' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-                <h3 style={{ fontSize: '1.25rem', color: 'var(--text-primary)' }}>{item.name}</h3>
-                <span style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent-secondary)' }}>
-                  ₹{item.price}
-                </span>
-              </div>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: '1.6', marginBottom: '24px', flex: 1 }}>
-                {item.description}
-              </p>
-
-              <button
-                className={item.isAvailable ? "btn-primary" : "btn-secondary"}
-                style={{ padding: '12px', cursor: item.isAvailable ? 'pointer' : 'not-allowed', opacity: item.isAvailable ? 1 : 0.6 }}
-                disabled={!item.isAvailable}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (item.isAvailable) addToCart(item);
-                }}
-              >
-                {item.isAvailable ? 'Add to Cart' : 'Temporarily Unavailable'}
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Item Detail Modal */}
-      {selectedItem && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0,0,0,0.8)',
-          backdropFilter: 'blur(8px)',
-          zIndex: 2000,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '20px'
-        }} onClick={() => setSelectedItem(null)}>
-          <div className="glass-card" style={{
-            maxWidth: '800px',
-            width: '100%',
-            maxHeight: '90vh',
-            overflow: 'auto',
-            display: 'grid',
-            gridTemplateColumns: window.innerWidth > 600 ? '1fr 1fr' : '1fr',
-            background: 'var(--bg-secondary)',
-            padding: 0
-          }} onClick={e => e.stopPropagation()}>
-            <div style={{ height: '100%', minHeight: '300px' }}>
-              <img src={selectedItem.imageUrl || selectedItem.image || '/placeholder-food.jpg'} alt={selectedItem.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            </div>
-            <div style={{ padding: '40px', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ marginBottom: '24px' }}>
-                <span style={{ color: 'var(--accent-primary)', fontWeight: 600, textTransform: 'uppercase', fontSize: '0.8rem', letterSpacing: '0.1em' }}>
-                  {selectedItem.category}
-                </span>
-                <h2 className="display-font" style={{ fontSize: '2.5rem', marginTop: '8px' }}>{selectedItem.name}</h2>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '24px' }}>
-                <span style={{ fontSize: '2rem', fontWeight: 700, color: 'var(--accent-secondary)' }}>₹{selectedItem.price}</span>
-                <span style={{ color: 'var(--text-muted)' }}>|</span>
-                <span style={{ color: 'var(--text-primary)' }}>⭐ {selectedItem.rating || 'New'}</span>
-              </div>
-
-              <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem', lineHeight: '1.7', marginBottom: '32px' }}>
-                {selectedItem.description}
-              </p>
-
-              <div style={{ flex: 1, marginBottom: '24px', overflowY: 'auto', maxHeight: '200px', borderTop: '1px solid var(--glass-border)', paddingTop: '24px' }}>
-                <h4 style={{ marginBottom: '16px', color: 'var(--text-primary)' }}>Student Reviews</h4>
-                {loadingReviews ? (
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Loading reviews...</p>
-                ) : reviews.length === 0 ? (
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No reviews yet. Be the first to try it!</p>
-                ) : (
-                  reviews.map((rev, i) => (
-                    <div key={i} style={{ marginBottom: '16px', padding: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: '12px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <span style={{ fontWeight: 600, fontSize: '0.85rem' }}>{rev.studentId?.name || 'Student'}</span>
-                        <span style={{ color: 'var(--accent-primary)', fontSize: '0.85rem' }}>{'★'.repeat(rev.rating)}{'☆'.repeat(5 - rev.rating)}</span>
-                      </div>
-                      <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: '1.4' }}>{rev.comment}</p>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <button
-                className={selectedItem.isAvailable ? "btn-primary" : "btn-secondary"}
-                style={{ fontSize: '1.1rem', padding: '16px', cursor: selectedItem.isAvailable ? 'pointer' : 'not-allowed', opacity: selectedItem.isAvailable ? 1 : 0.6 }}
-                disabled={!selectedItem.isAvailable}
-                onClick={() => {
-                  if (selectedItem.isAvailable) {
-                    addToCart(selectedItem);
-                    setSelectedItem(null);
-                  }
-                }}
-              >
-                {selectedItem.isAvailable ? `Add ${selectedItem.name} to Cart` : 'Out of Stock'}
-              </button>
-            </div>
-          </div>
+      {/* Sticky Category Tabs */}
+      <div className="sticky top-[73px] z-40 bg-background/90 backdrop-blur-md pt-2 pb-4 mb-6 -mx-4 px-4 sm:mx-0 sm:px-0">
+        <div className="flex gap-3 overflow-x-auto scrollbar-hide pb-2">
+          {categories.map(category => (
+            <button
+              key={category}
+              onClick={() => setActiveCategory(category)}
+              className={`whitespace-nowrap px-6 py-2.5 rounded-pill font-semibold text-sm transition-all duration-300 shadow-sm
+                ${activeCategory === category 
+                  ? 'bg-primary text-white shadow-md transform scale-105' 
+                  : 'bg-white text-textSecondary hover:bg-primary/10 hover:text-primary'
+                }`}
+            >
+              {category === 'Fastfood' ? '🍔 ' : category === 'Drinks' ? '🥤 ' : category === 'Snacks' ? '🍿 ' : '✨ '}
+              {category}
+            </button>
+          ))}
         </div>
+      </div>
+
+      {loading ? (
+        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 p-4">
+            <CardSkeleton /><CardSkeleton /><CardSkeleton /><CardSkeleton />
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <EmptyState 
+            icon="📭"
+            title="No items found" 
+            subtitle={`We couldn't find any items in the ${activeCategory} category.`}
+        />
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 p-4">
+          {filteredItems.map(item => {
+            const itemId = item._id || item.id;
+            const quantity = getCartQuantity(itemId);
+
+            const categoryColor =
+              item.category === 'Fastfood' ? 'bg-orange-500' :
+              item.category === 'Drinks'   ? 'bg-blue-500'   :
+              item.category === 'Snacks'   ? 'bg-yellow-500' :
+              'bg-gray-600';
+
+            return (
+              <div
+                key={itemId}
+                className="relative rounded-2xl overflow-hidden cursor-pointer transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:border-t-4 hover:border-[#6C63FF] bg-white border border-gray-100 flex flex-col"
+              >
+                {/* Unavailable overlay */}
+                {!item.isAvailable && (
+                  <div className="absolute inset-0 bg-white/70 rounded-2xl flex items-center justify-center z-10">
+                    <span className="text-gray-500 font-medium text-xs text-center px-2">Currently Unavailable</span>
+                  </div>
+                )}
+
+                {/* Image Container */}
+                <div className="relative w-full h-48 overflow-hidden bg-gray-100">
+                  <img
+                    src={item.imageUrl || item.image || '/placeholder-food.png'}
+                    alt={item.name}
+                    className="w-full h-full object-cover transition-transform duration-500 hover:scale-110"
+                    onError={(e) => { e.target.src = '/placeholder-food.png'; }}
+                  />
+
+                  {/* Gradient overlay */}
+                  <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-black/70 to-transparent flex items-end justify-between p-3">
+                    <span className={`text-white font-bold text-xs px-2 py-0.5 rounded-full tracking-wide ${categoryColor}`}>
+                      ₹{item.price}
+                    </span>
+                  </div>
+
+                  {/* Favourite button */}
+                  <button
+                    onClick={(e) => toggleFavorite(e, itemId)}
+                    className="absolute top-2 right-2 p-1.5 bg-white/80 backdrop-blur-md rounded-full shadow-sm hover:bg-white hover:scale-110 transition-all text-base leading-none"
+                  >
+                    {favorites.includes(itemId) ? '❤️' : '🤍'}
+                  </button>
+                </div>
+
+                {/* Info section */}
+                <div className="p-3 flex flex-col flex-1">
+                  <h3 className="font-bold text-gray-800 text-base truncate">{item.name}</h3>
+
+                  {/* Rating + prep time */}
+                  <div className="flex items-center gap-2 text-sm text-gray-500 mt-1">
+                    <span className="text-green-500 font-bold text-xs">⭐ {item.rating || '4.2'}</span>
+                    <span className="text-gray-300">•</span>
+                    <span className="text-xs">5–10 mins</span>
+                  </div>
+
+                  <p className="text-xs text-gray-400 mt-1 truncate">
+                    {item.description || item.category || 'Fresh & delicious'}
+                  </p>
+
+                  {/* CTA */}
+                  {item.isAvailable && (
+                    <div className="mt-3">
+                      {quantity > 0 ? (
+                        <div className="flex items-center justify-between bg-[#6C63FF] rounded-xl px-3 py-1">
+                          <button
+                            onClick={() => updateQuantity(itemId, -1)}
+                            className="text-white font-bold text-lg w-6 h-6 flex items-center justify-center hover:opacity-80 transition-opacity"
+                          >−</button>
+                          <span className="text-white font-bold text-sm">{quantity}</span>
+                          <button
+                            onClick={() => updateQuantity(itemId, 1)}
+                            className="text-white font-bold text-lg w-6 h-6 flex items-center justify-center hover:opacity-80 transition-opacity"
+                          >+</button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => addToCart(item)}
+                          className="w-full py-2 rounded-xl border-2 border-[#6C63FF] text-[#6C63FF] font-semibold text-sm hover:bg-[#6C63FF] hover:text-white transition-all duration-200"
+                        >
+                          Add to Cart
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Floating Cart Button (Swiggy Style) */}
+      {cartCount > 0 && (
+         <button 
+            onClick={() => navigate('/cart')}
+            className="fixed bottom-6 right-6 z-50 bg-success text-white px-6 py-4 rounded-full shadow-float flex items-center gap-4 hover:scale-105 transition-transform duration-300"
+         >
+            <div className="flex flex-col items-start leading-tight">
+                <span className="font-bold text-sm">{cartCount} {cartCount === 1 ? 'Item' : 'Items'}</span>
+                <span className="text-white/80 text-xs font-medium">₹{cartTotal}</span>
+            </div>
+            <div className="w-px h-8 bg-white/30 mx-2"></div>
+            <span className="font-bold tracking-wide flex items-center gap-2">
+                View Cart 
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7"></path></svg>
+            </span>
+         </button>
       )}
     </div>
   );

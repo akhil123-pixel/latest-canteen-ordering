@@ -1,42 +1,75 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/api';
+import { useToast } from '../../context/ToastContext';
+import EmptyState from '../../components/common/EmptyState';
 
 export default function Queue() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileTab, setMobileTab] = useState('pending');
+  const toast = useToast();
+
+  const user = JSON.parse(localStorage.getItem('user') || 'null');
+  const adminIdentity = user ? (user.adminCategory ? `kmitCanteen — ${user.adminCategory} Station` : user.name) : 'Kitchen Admin';
 
   useEffect(() => {
     fetchOrders();
-    const user = JSON.parse(localStorage.getItem('user') || 'null');
-    const adminIdentity = user ? (user.adminCategory ? `admin_${user.adminCategory.toLowerCase()}` : user.name) : 'Admin';
+
+    // BUG-13 FIX: Auto-reconnecting SSE so queue doesn't go silent on network blip
+    let eventSource;
+    let reconnectTimeout;
     const token = user ? user.token : '';
-    const sse = new EventSource(`/api/admin/stream?token=${token}`);
-    
-    sse.onmessage = (event) => {
-      try {
-        const newOrder = JSON.parse(event.data);
-        setOrders(prev => {
-          const exists = prev.find(o => (o._id || o.id) === (newOrder._id || newOrder.id));
-          if (exists) return prev;
-          return [newOrder, ...prev];
-        });
-      } catch (err) { }
+
+    const connectSSE = () => {
+      eventSource = new EventSource(`/api/admin/stream?token=${token}`);
+
+      eventSource.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+
+          // Handle student cancellation events — remove the card from the board
+          if (data && data.type === 'ORDER_CANCELLED') {
+            setOrders(prev => prev.filter(o => (o._id || o.id)?.toString() !== data.orderId));
+            toast.info('🚫 An order was cancelled by the student.');
+            return;
+          }
+
+          // Otherwise treat it as a new incoming order
+          const newOrder = data;
+          setOrders(prev => {
+            const exists = prev.find(o => (o._id || o.id) === (newOrder._id || newOrder.id));
+            if (exists) return prev;
+            toast.info(`🔔 New order received: #${newOrder.tokenNumber}`);
+            return [newOrder, ...prev];
+          });
+        } catch (err) { }
+      };
+
+      eventSource.onerror = () => {
+        eventSource.close();
+        // Auto-reconnect after 5 seconds
+        reconnectTimeout = setTimeout(() => {
+          toast.info('Reconnecting to order stream...');
+          connectSSE();
+        }, 5000);
+      };
     };
 
+    connectSSE();
+
     return () => {
-      sse.close();
+      eventSource?.close();
+      clearTimeout(reconnectTimeout);
     };
-  }, []);
+  }, [user?.token, toast]);
 
   const fetchOrders = async () => {
     try {
       const response = await api.get('/orders/active');
       setOrders(response.data.data.orders);
     } catch (err) {
-      console.error('Failed to fetch orders:', err);
-      setError('Could not connect to live order feed.');
+      toast.error('Could not connect to live order feed.');
     } finally {
       setLoading(false);
     }
@@ -48,7 +81,7 @@ export default function Queue() {
       const updatedOrder = response.data.data.order;
 
       setOrders(prevOrders => {
-        if (newStatus === 'COLLECTED' || newStatus === 'CANCELLED') {
+        if (newStatus === 'COLLECTED' || newStatus === 'cancelled') {
           return prevOrders.filter(o => (o._id || o.id) !== id);
         }
         return prevOrders.map(o => (o._id || o.id) === id ? {
@@ -57,162 +90,152 @@ export default function Queue() {
           updatedAt: updatedOrder.updatedAt
         } : o);
       });
+      toast.success(`Order marked as ${newStatus}`);
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update order status');
+      const message = err.response?.data?.message || 'Failed to update order status';
+      toast.error(message);
+
+      // BUG-14 FIX: If the order was already cancelled, remove the stale card from board
+      if (err.response?.status === 400 && message.toLowerCase().includes('cancel')) {
+        setOrders(prev => prev.filter(o => (o._id || o.id) !== id));
+        toast.info('Order was cancelled by the student — removed from queue');
+      }
     }
   };
 
-  if (loading && orders.length === 0) return <div style={{ color: 'var(--text-secondary)', padding: '40px' }}>Connecting to kitchen...</div>;
+  const filteredOrders = orders.filter(order => {
+    const query = searchQuery.toLowerCase();
+    const token = String(order.tokenNumber);
+    const name = (order.student?.name || '').toLowerCase();
+    return token.includes(query) || name.includes(query);
+  });
+
+  const columns = [
+    { id: 'pending', title: 'Pending', color: 'bg-gray-100', borderCol: 'border-t-gray-400' },
+    { id: 'preparing', title: 'Preparing', color: 'bg-orange-50', borderCol: 'border-t-warning' },
+    { id: 'ready', title: 'Ready', color: 'bg-green-50', borderCol: 'border-t-success' }
+  ];
+
+  if (loading && orders.length === 0) {
+      return <div className="text-center py-20 text-gray-400 font-medium animate-pulse">Connecting to kitchen...</div>;
+  }
 
   return (
-    <div>
-      <div style={{ marginBottom: '40px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '16px' }}>
-          <h1 className="display-font" style={{ fontSize: '2.5rem' }}>
-            Live <span style={{ color: 'var(--accent-secondary)' }}>{typeof adminIdentity !== 'undefined' ? adminIdentity : 'Order'} Queue</span>
+    <div className="max-w-[1400px] mx-auto pb-8 overflow-hidden h-full flex flex-col">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 mb-8">
+        <div>
+          <h1 className="text-3xl font-black text-textPrimary tracking-tight mb-2">
+            👨‍🍳 {adminIdentity}
           </h1>
-          <button onClick={fetchOrders} className="glass" style={{ padding: '8px 16px', borderRadius: '10px', fontSize: '0.8rem', cursor: 'pointer' }}>
-            🔄 Refresh
-          </button>
+          <p className="text-textSecondary font-medium">Live Order Kanban Queue</p>
         </div>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem' }}>
-          Manage and track incoming orders in real-time. Keep the kitchen moving!
-        </p>
-      </div>
-
-      {error && <div style={{ color: '#ef4444', marginBottom: '20px' }}>{error}</div>}
-
-      <div style={{ marginBottom: '32px' }}>
-        <div style={{ position: 'relative', maxWidth: '400px' }}>
-          <span style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', opacity: 0.5 }}>🔍</span>
-          <input
-            type="text"
-            placeholder="Search Token or Student..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="glass"
-            style={{
-              width: '100%',
-              padding: '14px 14px 14px 44px',
-              borderRadius: '16px',
-              color: 'white',
-              border: '1px solid var(--glass-border)',
-              fontSize: '1rem'
-            }}
-          />
+        <div className="flex gap-4 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-64">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 opacity-50">🔍</span>
+                <input
+                    type="text" placeholder="Search Token..."
+                    value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+                    className="input-field pl-10 h-full py-2 shadow-sm"
+                />
+            </div>
+            <button onClick={fetchOrders} className="btn-secondary whitespace-nowrap px-4 py-2 border-gray-200 text-gray-700 hover:bg-gray-100">
+                🔄 Sync
+            </button>
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))', gap: '24px' }}>
-        {orders
-          .filter(order => {
-            const query = searchQuery.toLowerCase();
-            const token = String(order.tokenNumber);
-            const name = (order.student?.name || '').toLowerCase();
-            return token.includes(query) || name.includes(query);
-          })
-          .map(order => (
-            <div key={order._id || order.id} className="glass-card" style={{ padding: '24px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px' }}>
-                <div>
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>#{order.tokenNumber || (order._id || order.id).slice(-4).toUpperCase()}</span>
-                  <h3 style={{ fontSize: '1.2rem', marginTop: '4px' }}>{order.student?.name || 'Customer'}</h3>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <span style={{ color: 'var(--accent-primary)', fontSize: '0.85rem', fontWeight: 600 }}>{order.student?.rollNo || 'N/A'}</span>
-                    {order.scheduledAt && (
-                      <span style={{ fontSize: '0.75rem', color: '#8b5cf6', background: 'rgba(139, 92, 246, 0.15)', padding: '2px 8px', borderRadius: '4px', fontWeight: 600 }}>
-                        🕒 Scheduled: {new Date(order.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <span style={{
-                  padding: '4px 12px',
-                  borderRadius: '20px',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  background: order.status === 'preparing' ? 'rgba(212, 175, 55, 0.1)' : (order.status === 'ready' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.05)'),
-                  color: order.status === 'preparing' ? 'var(--accent-primary)' : (order.status === 'ready' ? '#10b981' : 'var(--text-secondary)'),
-                  border: order.status === 'preparing' ? '1px solid var(--accent-primary)' : (order.status === 'ready' ? '1px solid #10b981' : '1px solid var(--glass-border)')
-                }}>
-                  {order.status.toUpperCase()}
-                </span>
-              </div>
+      {/* Mobile Tabs */}
+      <div className="md:hidden flex overflow-x-auto border-b border-gray-200 mb-6 scrollbar-hide">
+        {columns.map(col => (
+            <button
+                key={col.id}
+                onClick={() => setMobileTab(col.id)}
+                className={`flex-1 py-3 px-4 text-sm font-bold uppercase tracking-wider whitespace-nowrap transition-colors border-b-2 ${
+                    mobileTab === col.id 
+                    ? 'border-primary text-primary' 
+                    : 'border-transparent text-gray-500 hover:text-gray-700'
+                }`}
+            >
+                {col.title} ({filteredOrders.filter(o => o.status === col.id).length})
+            </button>
+        ))}
+      </div>
 
-              <div style={{ marginBottom: '24px' }}>
-                {order.items.map((item, i) => (
-                  <div key={i} style={{ color: 'var(--text-secondary)', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--accent-primary)' }}></div>
-                      <span style={{ fontWeight: 600, color: 'white' }}>{item.quantity}x</span> {item.name}
+      {/* Kanban Board */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start h-full">
+        {columns.map(col => {
+            const colOrders = filteredOrders.filter(o => o.status === col.id);
+            return (
+                <div key={col.id} className={`rounded-2xl p-5 flex flex-col gap-4 min-h-[500px] border-t-4 border border-x-gray-200 ${col.borderCol} ${col.color} ${mobileTab !== col.id ? 'hidden md:flex' : 'flex'}`}>
+                    <div className="flex justify-between items-center px-1">
+                        <h2 className="font-extrabold text-lg uppercase tracking-wide text-gray-800">{col.title}</h2>
+                        <span className="bg-white/60 text-gray-600 px-3 py-1 rounded-full text-sm font-bold shadow-sm backdrop-blur-md border border-white">
+                            {colOrders.length}
+                        </span>
                     </div>
-                    <span style={{ fontSize: '0.8rem', opacity: 0.7 }}>₹{item.price} ea.</span>
-                  </div>
-                ))}
-              </div>
 
-              <div style={{ display: 'flex', gap: '12px' }}>
-                {order.status === 'pending' && (
-                  <div style={{ display: 'flex', gap: '12px', flex: 1 }}>
-                    <button
-                      className="btn-primary"
-                      style={{ flex: 1 }}
-                      onClick={() => updateStatus(order._id || order.id, 'PREPARING')}
-                    >
-                      Accept
-                    </button>
-                    <button
-                      className="glass"
-                      style={{ flex: 1, color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)' }}
-                      onClick={() => updateStatus(order._id || order.id, 'CANCELLED')}
-                    >
-                      Reject
-                    </button>
-                  </div>
-                )}
-                {order.status === 'preparing' && (
-                  <button
-                    className="btn-primary"
-                    style={{ flex: 1, background: 'var(--accent-secondary)' }}
-                    onClick={() => updateStatus(order._id || order.id, 'READY')}
-                  >
-                    Mark Ready
-                  </button>
-                )}
-                {order.status === 'ready' && (
-                  <button
-                    className="btn-primary"
-                    style={{ flex: 1, background: '#10b981' }}
-                    onClick={() => updateStatus(order._id || order.id, 'COLLECTED')}
-                  >
-                    Mark Collected
-                  </button>
-                )}
-                <button className="glass" style={{ flex: 1, padding: '10px', borderRadius: '12px', color: 'white', cursor: 'pointer' }}>
-                  Details
-                </button>
-              </div>
+                    <div className="flex flex-col gap-4 overflow-y-auto pb-10">
+                        {colOrders.length === 0 ? (
+                            <div className="text-center py-10 text-sm font-medium text-gray-400 border-2 border-dashed border-gray-300 rounded-xl mb-auto">
+                                No {col.title.toLowerCase()} orders
+                            </div>
+                        ) : (
+                            colOrders.map(order => (
+                                <div key={order._id || order.id} className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition-all animate-[slideIn_0.3s_ease-out]">
+                                    <div className="flex justify-between items-start mb-4 gap-2">
+                                        <div>
+                                            <span className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1">
+                                                {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                            </span>
+                                            <span className="text-2xl font-black text-primary leading-none block">
+                                                #{order.tokenNumber}
+                                            </span>
+                                        </div>
+                                        <div className="text-right">
+                                            <div className="text-sm font-bold text-gray-700 truncate max-w-[120px]">{order.student?.name || 'Customer'}</div>
+                                            <div className="text-xs font-medium text-gray-500">{order.student?.rollNo || '-'}</div>
+                                        </div>
+                                    </div>
 
-              <div style={{ marginTop: '20px', textAlign: 'right', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                Placed at {new Date(order.createdAt).toLocaleTimeString()}
-              </div>
-            </div>
-          ))}
-        {orders.length > 0 && orders.filter(order => {
-          const query = searchQuery.toLowerCase();
-          const token = String(order.tokenNumber);
-          const name = (order.student?.name || '').toLowerCase();
-          return token.includes(query) || name.includes(query);
-        }).length === 0 && (
-            <div style={{ color: 'var(--text-muted)', padding: '40px', textAlign: 'center', gridColumn: '1 / -1' }}>
-              No orders match your search.
-            </div>
-          )}
-        {orders.length === 0 && (
-          <div style={{ color: 'var(--text-muted)', padding: '40px', textAlign: 'center', gridColumn: '1 / -1' }}>
-            No active orders. Perfect time for a coffee! ☕
-          </div>
-        )}
+                                    {/* Items List */}
+                                    <div className="bg-gray-50 rounded-lg p-3 mb-4 space-y-2 border border-gray-100">
+                                        {order.items.map((item, i) => (
+                                            <div key={i} className="flex justify-between items-start flex-col gap-1 sm:flex-row sm:items-center text-sm">
+                                                <div className="flex items-center gap-2 font-medium text-gray-800">
+                                                    <span className="text-primary font-bold">{item.quantity}x</span> 
+                                                    <span className="leading-tight">{item.name}</span>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+
+                                    {/* Action Buttons */}
+                                    <div className="flex items-center gap-2 mt-auto">
+                                        {col.id === 'pending' && (
+                                            <>
+                                                <button onClick={() => updateStatus(order._id || order.id, 'preparing')} className="btn-primary flex-1 min-h-[2.5rem] px-4 py-2 text-sm">Accept</button>
+                                                <button onClick={() => updateStatus(order._id || order.id, 'cancelled')} className="btn-secondary text-error border-error/50 hover:bg-error/10 flex-1 min-h-[2.5rem] px-4 py-2 text-sm">Reject</button>
+                                            </>
+                                        )}
+                                        {col.id === 'preparing' && (
+                                            <button onClick={() => updateStatus(order._id || order.id, 'ready')} className="btn-primary w-full min-h-[2.5rem] px-4 py-2 text-sm bg-warning hover:bg-yellow-600 shadow-sm hover:shadow-md">
+                                                Mark Ready
+                                            </button>
+                                        )}
+                                        {col.id === 'ready' && (
+                                            <button onClick={() => updateStatus(order._id || order.id, 'COLLECTED')} className="btn-primary w-full min-h-[2.5rem] px-4 py-2 text-sm bg-success hover:bg-green-600 shadow-sm hover:shadow-md">
+                                                Mark Collected
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                </div>
+            );
+        })}
       </div>
     </div>
   );

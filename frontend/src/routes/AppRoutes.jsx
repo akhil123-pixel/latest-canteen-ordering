@@ -17,7 +17,7 @@ export default function AppRoutes() {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return <div style={{ color: 'white', padding: '40px' }}>Loading...</div>;
+    return <div className="min-h-screen flex items-center justify-center bg-[#F7F8FC] text-gray-700 text-lg font-bold">Loading...</div>;
   }
 
   return (

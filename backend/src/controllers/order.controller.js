@@ -60,29 +60,48 @@ exports.createOrder = async (req, res) => {
       categoryGroups[category].total += subtotal;
     }
 
-    const createdOrders = [];
     const rabbitMQService = require('../utils/rabbitmq');
 
-    for (const [category, data] of Object.entries(categoryGroups)) {
-      const { tokenNumber } = await getNextToken();
+    // BUG-09 FIX: Wrap all per-category order saves in a Mongoose transaction so
+    // that a failure mid-loop rolls back every previously saved order atomically.
+    // Note: Requires MongoDB replica set (rs.initiate() locally, or Atlas).
+    const session = await mongoose.startSession();
+    session.startTransaction();
 
-      const order = new Order({
-        studentId: userId,
-        adminCategory: category,
-        items: data.snapshots,
-        status: "pending",
-        tokenNumber,
-        scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
-        estimatedWaitTime: 10, // simplified baseline
-        notification: { whatsappSent: false },
-        total: Number(data.total.toFixed(2))
-      });
+    let createdOrders = [];
+    try {
+      for (const [category, data] of Object.entries(categoryGroups)) {
+        const { tokenNumber } = await getNextToken();
 
-      await order.save();
-      createdOrders.push(order);
-      
-      // Publish event to RabbitMQ
-      rabbitMQService.publishOrder(category, order);
+        const order = new Order({
+          studentId: userId,
+          adminCategory: category,
+          items: data.snapshots,
+          status: "pending",
+          tokenNumber,
+          scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
+          estimatedWaitTime: 10,
+          notification: { whatsappSent: false },
+          total: Number(data.total.toFixed(2))
+        });
+
+        await order.save({ session });
+        createdOrders.push(order);
+      }
+
+      await session.commitTransaction();
+    } catch (txErr) {
+      await session.abortTransaction();
+      session.endSession();
+      console.error('createOrder transaction error', txErr);
+      return error(res, 'Order failed. Please try again.', 500);
+    } finally {
+      session.endSession();
+    }
+
+    // Publish to RabbitMQ AFTER commit so events only fire for confirmed DB writes
+    for (const order of createdOrders) {
+      rabbitMQService.publishOrder(order.adminCategory, order);
     }
 
     return success(res, { orders: createdOrders }, 201);
@@ -428,3 +447,57 @@ exports.getKitchenLoad = async (req, res) => {
     return error(res, 'Failed to fetch kitchen load', 500);
   }
 };
+
+/**
+ * PATCH /api/orders/:orderId/cancel
+ * - student-only (route enforces role)
+ * - order must belong to the requesting student
+ * - order must still be in 'pending' status — once preparing has started, no cancellation
+ */
+exports.cancelOrder = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(orderId)) return error(res, 'Invalid order id', 400);
+
+    const userId = req.user && req.user.id;
+    if (!userId) return error(res, 'Unauthorized', 401);
+
+    const order = await Order.findById(orderId);
+    if (!order) return error(res, 'Order not found', 404);
+
+    // Ownership check
+    if (order.studentId.toString() !== userId.toString()) {
+      return error(res, 'Not authorized to cancel this order', 403);
+    }
+
+    // Status gate — can only cancel when still pending (PLACED)
+    if (order.status !== 'pending') {
+      return error(res, 'Order cannot be cancelled once preparation has started', 400);
+    }
+
+    order.status = 'cancelled';
+    await order.save();
+
+    // Publish cancellation event so admin Kanban updates in real time
+    try {
+      const rabbitMQService = require('../utils/rabbitmq');
+      rabbitMQService.emit('order_cancelled', {
+        queue: order.adminCategory ? `q_${order.adminCategory.toLowerCase()}` : null,
+        data: { type: 'ORDER_CANCELLED', orderId: order._id.toString() }
+      });
+    } catch (_) { /* non-fatal — SSE will catch it if rabbit is down */ }
+
+    return success(res, {
+      order: {
+        id: order._id,
+        status: order.status,
+        tokenNumber: order.tokenNumber,
+        updatedAt: order.updatedAt
+      }
+    }, 200);
+  } catch (err) {
+    console.error('cancelOrder error', err);
+    return error(res, 'Failed to cancel order', 500);
+  }
+};
+
