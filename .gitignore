@@ -1,15 +1,28 @@
+# ── Dependencies ──────────────────────────────────────────────────────────────
 node_modules/
 backend/node_modules/
 frontend/node_modules/
 
-backend/.env
+# ── Environment secrets (never commit) ────────────────────────────────────────
 .env
+backend/.env
+frontend/.env
 
-tmpclaude*
-
+# ── Build artifacts ───────────────────────────────────────────────────────────
 dist/
 build/
 .dist/
+frontend/dist/
 
-.env
-node_modules/
+# ── Uploads (user-generated content — handled via volume in Docker) ────────────
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# ── OS / editor artifacts ─────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# ── Temporary / debug scripts (never commit these) ────────────────────────────
+tmpclaude*

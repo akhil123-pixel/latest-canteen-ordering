@@ -7,8 +7,9 @@ async function start() {
   try {
     // connect to DB first
     await connectDB();
+    // RabbitMQ is optional — connect in background so server starts even if unavailable
     const rabbitMQService = require('./utils/rabbitmq');
-    await rabbitMQService.connect();
+    rabbitMQService.connect().catch(err => console.warn('RabbitMQ unavailable (non-fatal):', err.message));
 
     const server = http.createServer(app);
     server.listen(port, '0.0.0.0', () => console.log(`Server listening on 0.0.0.0:${port}`));

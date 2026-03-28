@@ -62,44 +62,31 @@ exports.createOrder = async (req, res) => {
 
     const rabbitMQService = require('../utils/rabbitmq');
 
-    // BUG-09 FIX: Wrap all per-category order saves in a Mongoose transaction so
-    // that a failure mid-loop rolls back every previously saved order atomically.
-    // Note: Requires MongoDB replica set (rs.initiate() locally, or Atlas).
-    const session = await mongoose.startSession();
-    session.startTransaction();
-
+    // Create orders sequentially without MongoDB transactions.
+    // Transactions require a MongoDB Replica Set which is not available in
+    // standalone local setups — using a transaction on a standalone MongoDB
+    // throws "Transaction numbers are only allowed on a replica set member".
     let createdOrders = [];
-    try {
-      for (const [category, data] of Object.entries(categoryGroups)) {
-        const { tokenNumber } = await getNextToken();
+    for (const [category, data] of Object.entries(categoryGroups)) {
+      const { tokenNumber } = await getNextToken();
 
-        const order = new Order({
-          studentId: userId,
-          adminCategory: category,
-          items: data.snapshots,
-          status: "pending",
-          tokenNumber,
-          scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
-          estimatedWaitTime: 10,
-          notification: { whatsappSent: false },
-          total: Number(data.total.toFixed(2))
-        });
+      const order = new Order({
+        studentId: userId,
+        adminCategory: category,
+        items: data.snapshots,
+        status: "pending",
+        tokenNumber,
+        scheduledAt: payload.scheduledAt ? new Date(payload.scheduledAt) : null,
+        estimatedWaitTime: 10,
+        notification: { whatsappSent: false },
+        total: Number(data.total.toFixed(2))
+      });
 
-        await order.save({ session });
-        createdOrders.push(order);
-      }
-
-      await session.commitTransaction();
-    } catch (txErr) {
-      await session.abortTransaction();
-      session.endSession();
-      console.error('createOrder transaction error', txErr);
-      return error(res, 'Order failed. Please try again.', 500);
-    } finally {
-      session.endSession();
+      await order.save();
+      createdOrders.push(order);
     }
 
-    // Publish to RabbitMQ AFTER commit so events only fire for confirmed DB writes
+    // Publish to RabbitMQ after all orders are saved
     for (const order of createdOrders) {
       rabbitMQService.publishOrder(order.adminCategory, order);
     }
